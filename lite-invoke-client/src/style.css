@@ -75,21 +75,21 @@ body {
 .section-header {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 2px 4px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 1px;
-  color: #374151;
+  gap: 5px;
+  padding: 4px 6px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  color: #1f2937;
   cursor: pointer;
   user-select: none;
   border-radius: 4px;
 }
 .section-header:hover {
-  color: #111827;
+  background: #f3f4f6;
 }
 .section-chev {
-  color: #9ca3af;
+  color: #6b7280;
   transition: transform 0.15s;
 }
 .section-chev.open {
@@ -99,12 +99,21 @@ body {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 10px;
-  padding: 16px 10px 0 18px;
+  gap: 14px;
+  padding: 18px 10px 0 28px;
 }
 .panel-empty-text {
-  font-size: 12px;
-  color: #9ca3af;
+  font-size: 14px;
+  font-weight: 600;
+  color: #6b7280;
+}
+.panel-empty .n-button {
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 15px;
+  font-size: 13px;
+  --n-border: 1px solid #d1d5db;
+  --n-text-color: #374151;
 }
 .sidebar {
   display: flex;
