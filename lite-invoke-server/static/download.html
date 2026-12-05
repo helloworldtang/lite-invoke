@@ -48,6 +48,7 @@ nav .wrap{display:flex;align-items:center;gap:28px;padding:18px 0}
 .plat .info small{display:block;color:#9c9c9c;font-size:12px;margin-top:3px}
 .plat .btn{background:var(--orange);color:#fff;font-size:13px;font-weight:600;padding:10px 26px;border-radius:8px}
 .plat .btn:hover{background:var(--orange-d)}
+.plat .btns{display:flex;gap:10px;flex:none}
 .plat .btn.gray{background:#e6e6e6;color:#9c9c9c;pointer-events:none}
 .plat .btn.tiny{padding:7px 16px;font-size:12px}
 section.blk{max-width:760px;margin:0 auto 40px}
@@ -78,18 +79,18 @@ footer .wrap{display:flex;justify-content:space-between}
 <div class="plats">
   <div class="plat">
     <div class="ic">🍎</div>
-    <div class="info"><b>macOS (Apple Silicon)</b><small>.dmg 安装包 · M 系列芯片 · 检测到你的系统</small></div>
-    <a class="btn" href="https://exomind-migration-1255579731.cos.ap-shanghai.myqcloud.com/liteinvoke/LiteInvoke_0.1.0_aarch64.dmg">下载</a>
+    <div class="info"><b>macOS</b><small>.dmg 安装包 · 双架构</small></div>
+    <div class="btns"><a class="btn" href="https://liteinvoke-download-1255579731.cos.ap-shanghai.myqcloud.com/LiteInvoke_0.1.0_aarch64.dmg">Apple Silicon</a><a class="btn" href="https://liteinvoke-download-1255579731.cos.ap-shanghai.myqcloud.com/LiteInvoke_0.1.0_x64.dmg">Intel</a></div>
   </div>
   <div class="plat">
     <div class="ic">🪟</div>
-    <div class="info"><b>Windows</b><small>MSI 安装包 · x64</small></div>
-    <a class="btn" href="https://exomind-migration-1255579731.cos.ap-shanghai.myqcloud.com/liteinvoke/LiteInvoke_0.1.0_x64_en-US.msi">下载</a>
+    <div class="info"><b>Windows</b><small>x64 · MSI / EXE 任选其一</small></div>
+    <div class="btns"><a class="btn" href="https://liteinvoke-download-1255579731.cos.ap-shanghai.myqcloud.com/LiteInvoke_0.1.0_x64_en-US.msi">MSI</a><a class="btn" href="https://liteinvoke-download-1255579731.cos.ap-shanghai.myqcloud.com/LiteInvoke_0.1.0_x64-setup.exe">EXE</a></div>
   </div>
   <div class="plat">
     <div class="ic">🐧</div>
-    <div class="info"><b>Linux</b><small>deb · x64</small></div>
-    <a class="btn" href="https://exomind-migration-1255579731.cos.ap-shanghai.myqcloud.com/liteinvoke/LiteInvoke_0.1.0_amd64.deb">下载</a>
+    <div class="info"><b>Linux</b><small>x64 · deb / AppImage（rpm 见 GitHub Releases）</small></div>
+    <div class="btns"><a class="btn" href="https://liteinvoke-download-1255579731.cos.ap-shanghai.myqcloud.com/LiteInvoke_0.1.0_amd64.deb">deb</a><a class="btn" href="https://liteinvoke-download-1255579731.cos.ap-shanghai.myqcloud.com/LiteInvoke_0.1.0_amd64.AppImage">AppImage</a></div>
   </div>
 </div>
 
