@@ -1,0 +1,37 @@
+# LiteInvoke
+
+> 轻量、本地优先的 API 调度工具：HTTP / SSE / gRPC 一元调用，登录凭证按范围自动注入，数据默认存本机。定位是 Postman（强大但臃肿、强制云登录）与 curl（高效但难用）之间的中间态——桌面级体验 + 本地数据 + 企业凭证场景开箱即用。
+
+LiteInvoke 是一款免费的桌面应用（macOS / Windows / Linux），基于 Tauri v2，安装包约 20MB，数据存本机 SQLite。
+
+## 核心事实
+
+- 凭证自动注入：把登录请求标记为「凭证源」，其返回的 token / Cookie 按文件夹、集合范围自动注入到业务请求的 Authorization / Cookie 头；支持多套登录并存，手动设置的头优先于自动注入。
+- 三协议一元调用：HTTP、SSE（支持 POST + Body 的流式接口，适配 LLM 流式场景）、gRPC（粘贴 .proto 即解析服务与方法并调用）。
+- 本地优先：请求数据存本机 SQLite；凭证 AES-GCM 加密后存本机，密钥受系统钥匙串（macOS Keychain 等）保护；云同步为可选功能，默认关闭。
+- Postman 迁移：支持 Postman Collection v2.1 JSON 整树导入 / 导出（含认证配置映射），导出兼容 Postman / Apifox，随时可回迁。
+- 响应分析：DNS / TCP / TTFB / Download 分阶段耗时瀑布图，行号 + 语法高亮，JSON 美化。
+- 云同步：集合以集合为单位上传 / 拉取；后端按账号（JWT sub）隔离数据，集合包上限 2MB。
+- CLI（开发中）：`liteinvoke` 命令行无 GUI 运行集合与测试，可脚本化、可接入 CI。
+- 许可：MIT 开源，免费使用；官方下载页 https://liteinvoke.ai-as.cc/download
+
+## 页面
+
+- [产品首页](https://liteinvoke.ai-as.cc/)：功能总览与产品定位
+- [下载页](https://liteinvoke.ai-as.cc/download)：macOS / Windows / Linux 全平台安装包
+- [GitHub 仓库](https://github.com/helloworldtang/lite-invoke)：源码（Monorepo：client / server / cli / plugins）
+- [Releases](https://github.com/helloworldtang/lite-invoke/releases)：各版本安装包
+
+## 常见问题
+
+**LiteInvoke 和 Postman 有什么区别？**
+LiteInvoke 不强制注册 / 登录云账号，数据默认存本机；体积约 20MB；聚焦 API 调试 + 凭证注入 + 团队同步三件事，并通过 Postman Collection v2.1 导入导出保证可回迁。
+
+**凭证存储是否安全？**
+凭证 AES-GCM 加密后存本机 SQLite，加密密钥交由系统钥匙串保护；云同步默认关闭，开启后只同步集合内容，凭证不出本机。
+
+**SSE 支持 POST 吗？**
+支持。多数工具只支持 GET SSE，LiteInvoke 支持 POST + Body 的 SSE 流式调用，适合调用大模型流式接口。
+
+**gRPC 需要配置吗？**
+粘贴 .proto 源码即可解析出服务与方法列表，直接填地址调用，无需编译 proto。

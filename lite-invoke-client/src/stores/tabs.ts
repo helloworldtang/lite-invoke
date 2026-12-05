@@ -1,0 +1,348 @@
+import { Channel } from '@tauri-apps/api/core'
+import { defineStore } from 'pinia'
+import { invoke } from '@tauri-apps/api/core'
+import { computed, ref } from 'vue'
+import {
+  buildGrpcSpec,
+  buildSendSpec,
+  defaultConfig,
+  settingsOf,
+  type CredentialConfig,
+  type GrpcResultDto,
+  type GrpcServiceInfo,
+  type GrpcState,
+  type RequestConfig,
+  type RequestRecord,
+  type RequestType,
+  type ResponseDto,
+  type SseEvent,
+  type SseState,
+} from '../types'
+import { useTreeStore } from './tree'
+
+export interface Tab {
+  requestId: string
+  saved: RequestRecord
+  draftName: string
+  draftConfig: RequestConfig
+  draftType: RequestType
+  /** 凭证源配置；null = 非凭证源 */
+  draftCred: CredentialConfig | null
+}
+
+export interface ResponseState {
+  loading: boolean
+  dto: ResponseDto | null
+}
+
+const WORKSPACE_KEY = 'ui.workspace'
+
+export const useTabsStore = defineStore('tabs', () => {
+  const tabs = ref<Tab[]>([])
+  const activeId = ref<string | null>(null)
+
+  const active = computed(() => tabs.value.find(t => t.requestId === activeId.value) ?? null)
+
+  /** 显式保存模型：草稿与已保存快照不一致即脏 */
+  function isDirty(t: Tab): boolean {
+    return (
+      t.draftName !== t.saved.name ||
+      t.draftType !== t.saved.type ||
+      JSON.stringify(t.draftConfig) !== JSON.stringify(t.saved.configJson) ||
+      JSON.stringify(t.draftCred) !== JSON.stringify(t.saved.credentialJson)
+    )
+  }
+
+  const dirtyCount = computed(() => tabs.value.filter(isDirty).length)
+
+  async function open(requestId: string) {
+    const existing = tabs.value.find(t => t.requestId === requestId)
+    if (existing) {
+      activeId.value = requestId
+      persist()
+      return
+    }
+    const rec = await invoke<RequestRecord>('get_request', { id: requestId })
+    tabs.value.push({
+      requestId,
+      saved: rec,
+      draftName: rec.name,
+      draftConfig: structuredClone(rec.configJson),
+      draftType: rec.type,
+      draftCred: (rec.credentialJson as CredentialConfig | null) ?? null,
+    })
+    activeId.value = requestId
+    persist()
+  }
+
+  function activate(id: string) {
+    activeId.value = id
+    persist()
+  }
+
+  function close(id: string) {
+    const idx = tabs.value.findIndex(t => t.requestId === id)
+    if (idx < 0) return
+    tabs.value.splice(idx, 1)
+    if (activeId.value === id) {
+      const next = tabs.value[idx] ?? tabs.value[idx - 1]
+      activeId.value = next ? next.requestId : null
+    }
+    persist()
+  }
+
+  /** 「保存」= 更新已有请求（含类型切换与凭证配置） */
+  async function saveActive(): Promise<void> {
+    const t = active.value
+    if (!t) return
+    const rec = await invoke<RequestRecord>('save_request', {
+      id: t.requestId,
+      name: t.draftName,
+      configJson: t.draftConfig,
+      credentialSourceId: t.saved.credentialSourceId,
+      credentialJson: t.draftCred,
+      reqType: t.draftType,
+    })
+    t.saved = rec
+    t.draftName = rec.name
+    t.draftConfig = structuredClone(rec.configJson)
+    t.draftType = rec.type
+    t.draftCred = (rec.credentialJson as CredentialConfig | null) ?? null
+    await useTreeStore().load()
+    persist()
+  }
+
+  /** 「另存为」= 以当前草稿创建新请求并打开 */
+  async function saveAsActive(newName: string): Promise<void> {
+    const t = active.value
+    if (!t) return
+    const id = await invoke<string>('create_request', {
+      collectionId: t.saved.collectionId,
+      folderId: t.saved.folderId,
+      reqType: t.draftType,
+      name: newName,
+      configJson: t.draftConfig,
+      credentialSourceId: t.saved.credentialSourceId,
+      credentialJson: t.draftCred,
+    })
+    await useTreeStore().load()
+    await open(id)
+    persist()
+  }
+
+  /** 编辑器头部切换请求类型（HTTP/SSE/gRPC）：字段重置为该类型默认 */
+  function switchType(type: RequestType) {
+    const t = active.value
+    if (!t || t.draftType === type) return
+    t.draftType = type
+    t.draftConfig = defaultConfig(type)
+    persist()
+  }
+
+  /** 外部（树右键）重命名已打开的请求时同步 tab 快照，避免误报脏 */
+  function syncExternalRename(id: string, name: string) {
+    const t = tabs.value.find(x => x.requestId === id)
+    if (t) {
+      t.saved = { ...t.saved, name }
+      t.draftName = name
+    }
+  }
+
+  /* ---------- 发送 / 响应（按 tab 内存态，不持久化） ---------- */
+
+  const responses = ref<Record<string, ResponseState>>({})
+
+  function responseOf(id: string): ResponseState {
+    return responses.value[id] ?? { loading: false, dto: null }
+  }
+
+  async function sendActive(): Promise<void> {
+    const t = active.value
+    if (!t || t.draftType === 'grpc') return
+    const spec = buildSendSpec(t.draftConfig)
+    if (!spec.url.trim()) return
+    responses.value[t.requestId] = { loading: true, dto: responses.value[t.requestId]?.dto ?? null }
+    try {
+      const dto = await invoke<ResponseDto>('send_http_request', {
+        requestId: t.requestId,
+        spec,
+      })
+      responses.value[t.requestId] = { loading: false, dto }
+    } catch (e) {
+      responses.value[t.requestId] = { loading: false, dto: null }
+      throw e
+    }
+  }
+
+  function cancelActive(): void {
+    const t = active.value
+    if (t) void invoke('cancel_http_request', { requestId: t.requestId })
+  }
+
+  /* ---------- SSE 流式 ---------- */
+
+  const sseMap = ref<Record<string, SseState>>({})
+
+  function sseOf(id: string): SseState {
+    return sseMap.value[id] ?? { connected: false, opening: false, events: [] }
+  }
+
+  async function startSseActive(): Promise<void> {
+    const t = active.value
+    if (!t || t.draftType !== 'sse') return
+    const spec = buildSendSpec(t.draftConfig)
+    if (!spec.url.trim()) return
+    const channel = new Channel<SseEvent>()
+    channel.onmessage = (msg: SseEvent) => {
+      const s = sseMap.value[t.requestId]
+      if (!s) return
+      if (msg.type === 'open') {
+        s.opening = false
+        s.connected = true
+        s.events.push({ type: 'event', data: `— ${msg.message ?? '已连接'}`, ts: Date.now() })
+      } else if (msg.type === 'event') {
+        s.events.push({
+          type: 'event',
+          event: msg.event ?? null,
+          id: msg.id ?? null,
+          data: msg.data ?? '',
+          ts: msg.ts ?? Date.now(),
+        })
+        if (s.events.length > 2000) s.events.splice(0, s.events.length - 2000)
+      } else if (msg.type === 'error') {
+        s.opening = false
+        s.connected = false
+        s.events.push({ type: 'error', data: msg.message ?? '', ts: Date.now() })
+      } else if (msg.type === 'done') {
+        s.opening = false
+        s.connected = false
+        s.doneReason = msg.message
+        s.events.push({
+          type: 'done',
+          data: `— 连接结束（${msg.data ?? msg.message ?? ''}）`,
+          ts: Date.now(),
+        })
+      }
+    }
+    sseMap.value[t.requestId] = { connected: false, opening: true, events: [] }
+    try {
+      await invoke('sse_start', { requestId: t.requestId, spec, channel })
+    } catch (e) {
+      sseMap.value[t.requestId] = {
+        connected: false,
+        opening: false,
+        events: [{ type: 'error', data: String(e), ts: Date.now() }],
+      }
+    }
+  }
+
+  function stopSseActive(): void {
+    const t = active.value
+    if (t) void invoke('cancel_http_request', { requestId: t.requestId })
+  }
+
+  /* ---------- 复制为 curl ---------- */
+
+  async function copyCurlActive(): Promise<string> {
+    const t = active.value
+    if (!t) return ''
+    return await invoke<string>('build_curl_command', { spec: buildSendSpec(t.draftConfig) })
+  }
+
+  /* ---------- gRPC（阶段 D） ---------- */
+
+  const grpcMap = ref<Record<string, GrpcState>>({})
+
+  function grpcOf(id: string): GrpcState {
+    return grpcMap.value[id] ?? { loading: false, result: null }
+  }
+
+  async function parseGrpcServices(protoSource: string): Promise<GrpcServiceInfo[]> {
+    return await invoke<GrpcServiceInfo[]>('grpc_list_services', { protoSource })
+  }
+
+  async function grpcInvokeActive(): Promise<void> {
+    const t = active.value
+    if (!t || t.draftType !== 'grpc') return
+    const spec = buildGrpcSpec(t.draftConfig, settingsOf(t.draftConfig))
+    if (!spec.endpoint.trim() || !spec.protoSource.trim() || !spec.service || !spec.method) return
+    grpcMap.value[t.requestId] = { loading: true, result: grpcMap.value[t.requestId]?.result ?? null }
+    try {
+      const result = await invoke<GrpcResultDto>('grpc_invoke', {
+        requestId: t.requestId,
+        spec,
+      })
+      grpcMap.value[t.requestId] = { loading: false, result }
+    } catch (e) {
+      grpcMap.value[t.requestId] = { loading: false, result: null }
+      throw e
+    }
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined
+  function persist() {
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(() => {
+      void flushPersist()
+    }, 300)
+  }
+
+  async function flushPersist(): Promise<void> {
+    const payload = JSON.stringify({
+      tabIds: tabs.value.map(t => t.requestId),
+      activeId: activeId.value,
+    })
+    await invoke('settings_set', { key: WORKSPACE_KEY, value: payload })
+  }
+
+  async function restore(): Promise<void> {
+    const raw = await invoke<string | null>('settings_get', { key: WORKSPACE_KEY })
+    if (!raw) return
+    try {
+      const ws = JSON.parse(raw) as { tabIds?: string[]; activeId?: string | null }
+      for (const id of ws.tabIds ?? []) {
+        try {
+          await open(id)
+        } catch {
+          /* 请求可能已被删除，跳过 */
+        }
+      }
+      if (ws.activeId && tabs.value.some(t => t.requestId === ws.activeId)) {
+        activeId.value = ws.activeId
+      }
+    } catch {
+      /* 损坏的 workspace 数据忽略 */
+    }
+  }
+
+  return {
+    tabs,
+    activeId,
+    active,
+    dirtyCount,
+    isDirty,
+    responses,
+    responseOf,
+    sendActive,
+    cancelActive,
+    sseMap,
+    sseOf,
+    startSseActive,
+    stopSseActive,
+    copyCurlActive,
+    grpcMap,
+    grpcOf,
+    parseGrpcServices,
+    grpcInvokeActive,
+    open,
+    activate,
+    close,
+    saveActive,
+    saveAsActive,
+    switchType,
+    syncExternalRename,
+    persist,
+    flushPersist,
+    restore,
+  }
+})

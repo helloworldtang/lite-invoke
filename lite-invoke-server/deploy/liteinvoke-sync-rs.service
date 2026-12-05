@@ -1,0 +1,13 @@
+[Unit]
+Description=LiteInvoke Sync (Rust)
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/liteinvoke
+Environment=DATA_DIR=/opt/liteinvoke/data
+ExecStart=/opt/liteinvoke/sync
+Restart=always
+User=root
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,352 @@
+use crate::commands::AppError;
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+
+/// 单行 key-value（query/headers/form），enabled=false 不参与发送
+#[derive(Deserialize, Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Kv {
+    pub key: String,
+    pub value: String,
+    pub enabled: bool,
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BodySpec {
+    /// none | raw | urlencoded | formdata | binary
+    pub mode: String,
+    pub raw: Option<String>,
+    pub raw_lang: Option<String>,
+    pub urlencoded: Vec<Kv>,
+    pub formdata: Vec<Kv>,
+    /// binary 模式：本地文件路径
+    pub binary_path: Option<String>,
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SendSpec {
+    pub method: String,
+    pub url: String,
+    pub query: Vec<Kv>,
+    pub headers: Vec<Kv>,
+    pub body: BodySpec,
+    pub timeout_ms: u64,
+    pub follow_redirects: bool,
+    pub verify_tls: bool,
+    /// system | none | custom
+    pub proxy_mode: Option<String>,
+    pub proxy_url: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ResponseDto {
+    /// 拿到 HTTP 响应（含 4xx/5xx）
+    pub ok: bool,
+    pub cancelled: bool,
+    pub error: Option<String>,
+    pub status: Option<u16>,
+    pub status_text: Option<String>,
+    pub headers: Vec<[String; 2]>,
+    pub content_type: String,
+    pub body_text: String,
+    pub body_truncated: bool,
+    pub body_size: u64,
+    pub time_ms: u64,
+    pub timing: Option<TimingDto>,
+    pub injection: Option<crate::credential::InjectionDto>,
+    pub credential_notice: Option<String>,
+}
+
+const BODY_CAP: usize = 10 * 1024 * 1024; // PRD：响应体上限 10MB 截断
+
+/// 分阶段计时（Postman Response Time 面板数据源）
+/// Option=None 表示该阶段未发生（缓存/IP 直连），前端展示为 Cache
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TimingDto {
+    pub prepare_ms: u64,
+    pub dns_ms: Option<u64>,
+    pub tcp_ms: Option<u64>,
+    /// 等待响应头到达（含 TLS 握手与服务端处理）
+    pub ttfb_ms: Option<u64>,
+    pub download_ms: Option<u64>,
+    pub total_ms: u64,
+}
+
+/// 拼接 query 启用行（URL 解析失败时：无 query 行则原样放行，有则报错）
+pub(crate) fn build_url(raw: &str, query: &[Kv]) -> Result<String, AppError> {
+    let enabled: Vec<&Kv> = query.iter().filter(|k| k.enabled && !k.key.is_empty()).collect();
+    match url::Url::parse(raw.trim()) {
+        Ok(mut u) => {
+            if !enabled.is_empty() {
+                {
+                    let mut pairs = u.query_pairs_mut();
+                    for kv in enabled {
+                        pairs.append_pair(&kv.key, &kv.value);
+                    }
+                }
+            }
+            Ok(u.to_string())
+        }
+        Err(_) => {
+            if enabled.is_empty() {
+                Ok(raw.trim().to_string())
+            } else {
+                Err(AppError::Other("URL 无效，无法拼接查询参数（检查 URL 格式或 {{变量}} 占位）".into()))
+            }
+        }
+    }
+}
+
+fn has_header(spec: &SendSpec, name: &str) -> bool {
+    spec.headers
+        .iter()
+        .any(|h| h.enabled && h.key.eq_ignore_ascii_case(name))
+}
+
+fn map_send_err(e: reqwest::Error) -> AppError {
+    if e.is_timeout() {
+        return AppError::Other("请求超时（可在请求设置中调整超时时间）".into());
+    }
+    if e.is_connect() {
+        let msg = e.to_string();
+        if msg.contains("certificate") || msg.contains("tls") || msg.contains("ssl") {
+            return AppError::Other("证书校验失败（自签名证书可关闭 TLS 校验后重试）".into());
+        }
+        if msg.contains("dns") || msg.contains("resolve") || msg.contains("Name or service") {
+            return AppError::Other("域名解析失败（DNS）：检查 URL 域名或网络".into());
+        }
+        return AppError::Other("连接失败：目标不可达（检查地址/端口/代理）".into());
+    }
+    if e.is_decode() {
+        return AppError::Other("响应读取失败（解码/传输中断）".into());
+    }
+    if e.is_builder() {
+        return AppError::Other(format!("请求构建失败：{e}"));
+    }
+    AppError::Other(format!("请求失败：{e}"))
+}
+
+/// SSE 等模块复用的错误文案（转为字符串）
+pub fn map_send_err_pub(e: reqwest::Error) -> String {
+    map_send_err(e).to_string()
+}
+
+/// 常见扩展名 → MIME（binary 模式 Content-Type；未识别不设，由服务端默认）
+fn mime_by_ext(path: &str) -> Option<&'static str> {
+    let ext = path.rsplit('.').next()?.to_ascii_lowercase();
+    Some(match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "pdf" => "application/pdf",
+        "zip" => "application/zip",
+        "gz" => "application/gzip",
+        "json" => "application/json",
+        "xml" => "application/xml",
+        "txt" | "log" | "csv" => "text/plain",
+        "mp4" => "video/mp4",
+        "mp3" => "audio/mpeg",
+        "bin" | "dat" => "application/octet-stream",
+        _ => return None,
+    })
+}
+
+/// 执行发送；返回不含耗时的响应体（耗时在外层统一测）。
+/// inject_headers / inject_cookie 由凭证引擎解析后传入（手动头优先由调用方过滤）
+pub async fn perform(
+    spec: &SendSpec,
+    inject_headers: &[(String, String)],
+    inject_cookie: Option<&str>,
+    timing: &mut TimingDto,
+) -> Result<ResponseDto, AppError> {
+    let t_prepare = std::time::Instant::now();
+    let method = reqwest::Method::from_bytes(spec.method.trim().as_bytes())
+        .map_err(|_| AppError::Other(format!("无效的 HTTP 方法：{}", spec.method)))?;
+    let url = build_url(&spec.url, &spec.query)?;
+
+    let mut builder = reqwest::Client::builder()
+        .timeout(Duration::from_millis(if spec.timeout_ms == 0 { 30_000 } else { spec.timeout_ms }))
+        .danger_accept_invalid_certs(!spec.verify_tls)
+        .user_agent(concat!("LiteInvoke/", env!("CARGO_PKG_VERSION")));
+    builder = if spec.follow_redirects {
+        builder.redirect(reqwest::redirect::Policy::limited(10))
+    } else {
+        builder.redirect(reqwest::redirect::Policy::none())
+    };
+    match spec.proxy_mode.as_deref().unwrap_or("system") {
+        "none" => builder = builder.no_proxy(),
+        "custom" => {
+            let u = spec.proxy_url.as_deref().unwrap_or("").trim();
+            if !u.is_empty() {
+                let proxy = reqwest::Proxy::all(u)
+                    .map_err(|_| AppError::Other(format!("代理地址无效：{u}")))?;
+                builder = builder.proxy(proxy);
+            }
+        }
+        _ => {} // system：reqwest 默认读取环境变量与系统代理
+    }
+    let client = builder
+        .build()
+        .map_err(|e| AppError::Other(format!("客户端构建失败：{e}")))?;
+
+    let mut rb = client.request(method, &url);
+    for kv in spec.headers.iter().filter(|h| h.enabled && !h.key.is_empty()) {
+        rb = rb.header(&kv.key, &kv.value);
+    }
+    // 凭证注入（手动同名头优先，注入只补缺）
+    for (k, v) in inject_headers {
+        if !has_header(spec, k) {
+            rb = rb.header(k, v);
+        }
+    }
+    if let Some(ck) = inject_cookie {
+        rb = rb.header("Cookie", ck);
+    }
+
+    match spec.body.mode.as_str() {
+        "raw" => {
+            let text = spec.body.raw.clone().unwrap_or_default();
+            if spec.body.raw_lang.as_deref() == Some("json")
+                && !has_header(spec, "content-type")
+                && !text.trim().is_empty()
+            {
+                rb = rb.header("Content-Type", "application/json");
+            }
+            rb = rb.body(text);
+        }
+        "urlencoded" => {
+            let pairs: Vec<(String, String)> = spec
+                .body
+                .urlencoded
+                .iter()
+                .filter(|k| k.enabled && !k.key.is_empty())
+                .map(|k| (k.key.clone(), k.value.clone()))
+                .collect();
+            rb = rb.form(&pairs);
+        }
+        "formdata" => {
+            let mut form = reqwest::multipart::Form::new();
+            for kv in spec.body.formdata.iter().filter(|k| k.enabled && !k.key.is_empty()) {
+                form = form.text(kv.key.clone(), kv.value.clone());
+            }
+            rb = rb.multipart(form);
+        }
+        "binary" => {
+            let path = spec.body.binary_path.as_deref().unwrap_or("").trim();
+            if path.is_empty() {
+                return Err(AppError::Other("binary 模式需要选择文件".into()));
+            }
+            let data = std::fs::read(path)
+                .map_err(|e| AppError::Other(format!("读取文件失败（{path}）：{e}")))?;
+            if let Some(mime) = mime_by_ext(path) {
+                rb = rb.header("Content-Type", mime);
+            }
+            rb = rb.body(data);
+        }
+        _ => {}
+    }
+
+    // 分阶段计时：先探测 DNS/TCP（独立连接近似首连），发送耗时扣除后即为 Waiting(TTFB 含 TLS)
+    timing.prepare_ms = t_prepare.elapsed().as_millis() as u64;
+    let probe = if spec.proxy_mode.as_deref() == Some("custom")
+        || std::env::var("HTTP_PROXY").is_ok()
+        || std::env::var("HTTPS_PROXY").is_ok()
+        || std::env::var("http_proxy").is_ok()
+        || std::env::var("https_proxy").is_ok()
+    {
+        // 走代理时连接计时不可信，标记 Cache
+        (None, None)
+    } else {
+        probe_connect(&url).await
+    };
+    timing.dns_ms = probe.0;
+    timing.tcp_ms = probe.1;
+    let t_send = std::time::Instant::now();
+    let resp = rb.send().await.map_err(map_send_err)?;
+    let wait_total = t_send.elapsed().as_millis() as u64;
+    let waiting = wait_total
+        .saturating_sub(timing.dns_ms.unwrap_or(0))
+        .saturating_sub(timing.tcp_ms.unwrap_or(0));
+    timing.ttfb_ms = Some(waiting);
+
+    let status = resp.status();
+    let headers: Vec<[String; 2]> = resp
+        .headers()
+        .iter()
+        .map(|(k, v)| [k.as_str().to_string(), v.to_str().unwrap_or("").to_string()])
+        .collect();
+    let content_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+
+    let dl_start = std::time::Instant::now();
+    let mut buf: Vec<u8> = Vec::new();
+    let mut truncated = false;
+    let mut resp = resp;
+    while let Some(chunk) = resp.chunk().await.map_err(map_send_err)? {
+        if buf.len() + chunk.len() > BODY_CAP {
+            buf.extend_from_slice(&chunk[..BODY_CAP.saturating_sub(buf.len())]);
+            truncated = true;
+            break;
+        }
+        buf.extend_from_slice(&chunk);
+    }
+
+    Ok(ResponseDto {
+        ok: true,
+        status: Some(status.as_u16()),
+        status_text: Some(
+            status
+                .canonical_reason()
+                .unwrap_or("")
+                .to_string(),
+        ),
+        headers,
+        content_type,
+        body_text: String::from_utf8_lossy(&buf).into_owned(),
+        body_truncated: truncated,
+        body_size: buf.len() as u64,
+        timing: Some(TimingDto {
+            prepare_ms: timing.prepare_ms,
+            dns_ms: timing.dns_ms,
+            tcp_ms: timing.tcp_ms,
+            ttfb_ms: timing.ttfb_ms,
+            download_ms: Some(dl_start.elapsed().as_millis() as u64),
+            total_ms: t_prepare.elapsed().as_millis() as u64,
+        }),
+        ..Default::default()
+    })
+}
+
+/// 独立探测 DNS 解析与 TCP 连接耗时（近似首次连接；失败返回 None=Cache）
+async fn probe_connect(url: &str) -> (Option<u64>, Option<u64>) {
+    let Ok(u) = url::Url::parse(url) else { return (None, None) };
+    let host = u.host_str().unwrap_or("").to_string();
+    if host.is_empty() || host.parse::<std::net::IpAddr>().is_ok() {
+        return (None, None); // IP 直连无 DNS 阶段
+    }
+    let port = u.port_or_known_default().unwrap_or(80);
+    let dns0 = std::time::Instant::now();
+    let addrs = match tokio::net::lookup_host((host.as_str(), port)).await {
+        Ok(a) => a.collect::<Vec<_>>(),
+        Err(_) => return (None, None),
+    };
+    let dns = dns0.elapsed().as_millis() as u64;
+    let Some(addr) = addrs.first() else {
+        return (Some(dns), None);
+    };
+    let tcp0 = std::time::Instant::now();
+    match tokio::net::TcpStream::connect(addr).await {
+        Ok(_) => (Some(dns), Some(tcp0.elapsed().as_millis() as u64)),
+        Err(_) => (Some(dns), None),
+    }
+}

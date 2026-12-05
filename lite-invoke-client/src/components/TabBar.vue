@@ -1,0 +1,70 @@
+<script setup lang="ts">
+import { SettingsOutline } from '@vicons/ionicons5'
+import { NButton, NIcon, NTab, NTabs } from 'naive-ui'
+import { ref } from 'vue'
+import { useTabsStore } from '../stores/tabs'
+import { confirmDanger } from '../composables/ui'
+import SettingsModal from './SettingsModal.vue'
+
+const tabs = useTabsStore()
+const showSettings = ref(false)
+
+function onClose(id: string | number) {
+  const requestId = String(id)
+  const t = tabs.tabs.find(x => x.requestId === requestId)
+  if (!t) return
+  if (tabs.isDirty(t)) {
+    confirmDanger({
+      title: '未保存的修改',
+      content: `「${t.draftName}」有未保存的修改，关闭后将丢失。`,
+      positiveText: '关闭',
+      onPositiveClick: () => tabs.close(requestId),
+    })
+  } else {
+    tabs.close(requestId)
+  }
+}
+</script>
+
+<template>
+  <div class="tabbar">
+    <div class="tabbar-row">
+      <n-tabs
+        v-if="tabs.tabs.length > 0"
+        type="card"
+        size="small"
+        :value="tabs.activeId ?? undefined"
+        closable
+        class="tabbar-tabs"
+        @close="onClose"
+        @update:value="(v: string | number) => tabs.activate(String(v))"
+      >
+        <n-tab v-for="t in tabs.tabs" :key="t.requestId" :name="t.requestId">
+          <span class="tab-label">
+            <span v-if="tabs.isDirty(t)" class="dirty-dot" />
+            {{ t.draftName || '未命名请求' }}
+          </span>
+        </n-tab>
+      </n-tabs>
+      <div v-else class="tabbar-empty" />
+      <n-button quaternary size="small" title="设置（云端登录等）" @click="showSettings = true">
+        <n-icon :size="15"><SettingsOutline /></n-icon>
+      </n-button>
+    </div>
+    <SettingsModal v-model:show="showSettings" />
+  </div>
+</template>
+
+<style scoped>
+.tabbar-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 6px;
+}
+
+.tabbar-tabs {
+  flex: 1;
+  min-width: 0;
+}
+</style>
