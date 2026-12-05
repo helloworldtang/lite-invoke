@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { Add, ArchiveOutline, CodeSlashOutline, CopyOutline, FolderOpenOutline, FlashOutline, TrashOutline } from '@vicons/ionicons5'
+import { Add, ArchiveOutline, ChevronForwardOutline, CodeSlashOutline, CopyOutline, FolderOpenOutline, FlashOutline, TrashOutline } from '@vicons/ionicons5'
 import {
   NButton,
   NDropdown,
-  NEmpty,
   NIcon,
   NInput,
   NTree,
@@ -98,6 +97,9 @@ function ensureExpanded(key: string) {
 }
 
 const selectedKeys = ref<string[]>([])
+
+/** 集合面板折叠状态（Postman 式 section header） */
+const collectionsOpen = ref(true)
 
 function onUpdateSelected(keys: string[]) {
   selectedKeys.value = keys
@@ -385,8 +387,13 @@ async function onDrop({
         </n-button>
       </div>
     </div>
-    <div class="section-label">集合</div>
-    <div class="sidebar-tree">
+    <div class="section-header" @click="collectionsOpen = !collectionsOpen">
+      <n-icon :size="11" class="section-chev" :class="{ open: collectionsOpen }">
+        <ChevronForwardOutline />
+      </n-icon>
+      <span>集合</span>
+    </div>
+    <div v-show="collectionsOpen" class="sidebar-tree">
       <n-tree
         v-if="tree.collections.length > 0"
         block-line
@@ -408,14 +415,18 @@ async function onDrop({
         @update:expanded-keys="(keys: string[]) => (expandedKeys = keys)"
         @drop="onDrop"
       />
-      <n-empty v-else description="还没有集合" style="margin-top: 48px">
-        <template #extra>
-          <n-button size="small" type="primary" @click="quickCreateSmart()">新建请求</n-button>
-        </template>
-      </n-empty>
+      <div v-else class="panel-empty">
+        <div class="panel-empty-text">暂无集合</div>
+        <n-button size="small" @click="newCollection">
+          <template #icon>
+            <n-icon :size="13"><Add /></n-icon>
+          </template>
+          新建集合
+        </n-button>
+      </div>
     </div>
     <div class="sidebar-foot">
-      <n-button size="small" @click="newCollection">
+      <n-button v-if="tree.collections.length > 0" size="small" @click="newCollection">
         <template #icon>
           <n-icon :size="13"><Add /></n-icon>
         </template>
