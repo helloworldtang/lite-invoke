@@ -7,8 +7,12 @@
 set -e
 cd "$(dirname "$0")/.."
 
-ECS="${LITEINVOKE_ECS:?请设置 LITEINVOKE_ECS 环境变量（盒子 root@地址，不入库）}"
-export SSHPASS="${SSHPASS:?请设置 SSHPASS 环境变量（盒子 root 密码，不入库）}"
+# 环境变量来源：deploy/.env.local（*.local 已 gitignore 不入库），或命令行直接 export
+ENV_FILE="$(dirname "$0")/.env.local"
+if [ -f "$ENV_FILE" ]; then set -a; . "$ENV_FILE"; set +a; fi
+
+ECS="${LITEINVOKE_ECS:?请设置 LITEINVOKE_ECS（deploy/.env.local 或环境变量）}"
+export SSHPASS="${SSHPASS:?请设置 SSHPASS（deploy/.env.local 或环境变量）}"
 SSH="sshpass -e ssh -o StrictHostKeyChecking=no"
 TARGET=x86_64-unknown-linux-musl
 
