@@ -18,6 +18,7 @@ import {
   type SseEvent,
   type SseState,
 } from '../types'
+import { useStatsStore } from './stats'
 import { useTreeStore } from './tree'
 
 export interface Tab {
@@ -40,6 +41,7 @@ const WORKSPACE_KEY = 'ui.workspace'
 export const useTabsStore = defineStore('tabs', () => {
   const tabs = ref<Tab[]>([])
   const activeId = ref<string | null>(null)
+  const stats = useStatsStore()
 
   const active = computed(() => tabs.value.find(t => t.requestId === activeId.value) ?? null)
 
@@ -168,8 +170,10 @@ export const useTabsStore = defineStore('tabs', () => {
         spec,
       })
       responses.value[t.requestId] = { loading: false, dto }
+      stats.recordSend(true)
     } catch (e) {
       responses.value[t.requestId] = { loading: false, dto: null }
+      stats.recordSend(false)
       throw e
     }
   }
@@ -199,6 +203,7 @@ export const useTabsStore = defineStore('tabs', () => {
       if (msg.type === 'open') {
         s.opening = false
         s.connected = true
+        stats.recordSend(true)
         s.events.push({ type: 'event', data: `— ${msg.message ?? '已连接'}`, ts: Date.now() })
       } else if (msg.type === 'event') {
         s.events.push({
@@ -210,6 +215,8 @@ export const useTabsStore = defineStore('tabs', () => {
         })
         if (s.events.length > 2000) s.events.splice(0, s.events.length - 2000)
       } else if (msg.type === 'error') {
+        // 连接阶段失败计一次失败；已连上后的流内错误不算新的一次发送
+        if (s.opening) stats.recordSend(false)
         s.opening = false
         s.connected = false
         s.events.push({ type: 'error', data: msg.message ?? '', ts: Date.now() })
@@ -273,8 +280,10 @@ export const useTabsStore = defineStore('tabs', () => {
         spec,
       })
       grpcMap.value[t.requestId] = { loading: false, result }
+      stats.recordSend(true)
     } catch (e) {
       grpcMap.value[t.requestId] = { loading: false, result: null }
+      stats.recordSend(false)
       throw e
     }
   }

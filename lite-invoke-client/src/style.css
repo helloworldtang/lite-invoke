@@ -68,7 +68,46 @@ body {
 }
 
 .app-shell {
+  flex: 1;
+  min-height: 0;
+}
+.app-column {
+  display: flex;
+  flex-direction: column;
   height: 100vh;
+}
+
+/* ---------- 状态栏 ---------- */
+.status-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 26px;
+  padding: 0 12px;
+  border-top: 1px solid #e5e7eb;
+  font-size: 11px;
+  color: #6b7280;
+  background: #fafafa;
+  flex: none;
+  user-select: none;
+}
+.status-bar .st-local {
+  color: #374151;
+  font-weight: 600;
+}
+.status-bar .st-dim {
+  color: #9ca3af;
+}
+.status-bar .st-stream {
+  color: #ca8a04;
+}
+.status-bar .st-flex {
+  flex: 1;
+}
+.status-bar .st-sep {
+  width: 1px;
+  height: 12px;
+  background: #e5e7eb;
 }
 
 /* ---------- 侧栏 ---------- */

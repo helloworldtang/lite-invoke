@@ -18,6 +18,7 @@ import NamePrompt from './components/NamePrompt.vue'
 import RequestEditor from './components/RequestEditor.vue'
 import SetupHolders from './components/SetupHolders.vue'
 import Sidebar from './components/Sidebar.vue'
+import StatusBar from './components/StatusBar.vue'
 import TabBar from './components/TabBar.vue'
 import { uiDialog, uiMessage } from './composables/ui'
 import { useTabsStore } from './stores/tabs'
@@ -124,26 +125,29 @@ onBeforeUnmount(() => {
     <n-message-provider>
       <n-dialog-provider>
         <SetupHolders />
-        <n-layout has-sider class="app-shell">
-          <n-layout-sider
-            bordered
-            :width="280"
-            :min-width="220"
-            :max-width="360"
-            :native-scrollbar="false"
-          >
-            <Sidebar />
-          </n-layout-sider>
-          <n-layout-content
-            :native-scrollbar="false"
-            :content-style="{ display: 'flex', flexDirection: 'column', height: '100vh' }"
-          >
-            <TabBar />
-            <div class="editor-pane">
-              <RequestEditor />
-            </div>
-          </n-layout-content>
-        </n-layout>
+        <div class="app-column">
+          <n-layout has-sider class="app-shell">
+            <n-layout-sider
+              bordered
+              :width="280"
+              :min-width="220"
+              :max-width="360"
+              :native-scrollbar="false"
+            >
+              <Sidebar />
+            </n-layout-sider>
+            <n-layout-content
+              :native-scrollbar="false"
+              :content-style="{ display: 'flex', flexDirection: 'column', height: '100%' }"
+            >
+              <TabBar />
+              <div class="editor-pane">
+                <RequestEditor />
+              </div>
+            </n-layout-content>
+          </n-layout>
+          <StatusBar />
+        </div>
         <NamePrompt />
         <MovePrompt />
       </n-dialog-provider>
