@@ -397,6 +397,11 @@ async function onDrop({
   const t = node as LitreeNode
   /* inside：移动语义（支持跨集合） */
   if (dropPosition === 'inside') {
+    // 树刷新竞态防护：load() 期间引用的节点可能已被重建，强制重试
+    if (tree.loading) {
+      message.warning('数据刷新中，请松手后重试')
+      return
+    }
     try {
       if (d.kind === 'request' && t.kind === 'folder') {
         await tree.moveRequest(d.refId, t.refId, t.collectionId)
