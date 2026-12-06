@@ -43,6 +43,10 @@ tccli cos upload --bucket liteinvoke-download-1255579731 \
   --region ap-shanghai --profile exomind-sh
 # 自动更新清单（latest.json 的 GitHub URL 换成 COS 直链后上传）
 bash lite-invoke-client/scripts/make-update-json.sh vX.Y.Z
+# 每个安装包补 Content-Disposition 文件名（coscli 上传会写裸 attachment 无 filename，
+# 浏览器只能生成 UUID 名导致 macOS 无法打开）：
+python3 lite-invoke-client/scripts/cos_put_with_name.py \
+  liteinvoke-download-1255579731.cos.ap-shanghai.myqcloud.com <对象key> <本地文件>
 ```
 
 tccli cos 两个坑：进度条带 `\r`，不要 `tail -1` 后 grep Succeed（会假失败），要全量输出里 grep；参数名是下划线（`--cos_key`）。
