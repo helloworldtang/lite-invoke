@@ -226,8 +226,15 @@ async fn llms_txt() -> axum::response::Response {
     static_text("text/plain; charset=utf-8", include_str!("../static/llms.txt"))
 }
 
-async fn download_page() -> axum::response::Html<&'static str> {
-    axum::response::Html(include_str!("../static/download.html"))
+async fn download_page() -> axum::response::Response {
+    use axum::response::IntoResponse;
+    // 页面经常改链接（发版换版本号），禁缓存保证用户立即拿到新版
+    let mut resp = axum::response::Html(include_str!("../static/download.html")).into_response();
+    resp.headers_mut().insert(
+        "Cache-Control",
+        "no-cache, must-revalidate".parse().unwrap(),
+    );
+    resp
 }
 
 async fn serve_dl(
