@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Add, ArchiveOutline, ChevronForwardOutline, CodeSlashOutline, CopyOutline, FolderOpenOutline, FlashOutline, TrashOutline } from '@vicons/ionicons5'
+import { Add, ArchiveOutline, ChevronForwardOutline, CodeSlashOutline, CopyOutline, FolderOpenOutline, FlashOutline, PencilOutline, TrashOutline } from '@vicons/ionicons5'
 import {
   NButton,
   NDropdown,
@@ -9,17 +9,21 @@ import {
   type DropdownOption,
   type TreeOption,
 } from 'naive-ui'
-import { computed, h, nextTick, ref, watch } from 'vue'
+import { computed, h, nextTick, onMounted, ref, watch } from 'vue'
 import { promptName, promptMove } from '../composables/prompts'
 import { confirmDanger, uiMessage } from '../composables/ui'
+import { useEnvStore, type EnvItem } from '../stores/env'
 import { useTabsStore } from '../stores/tabs'
 import { useTreeStore } from '../stores/tree'
 import { defaultConfig, type NodeDto, type RequestType } from '../types'
 import ImportCurl from './ImportCurl.vue'
 import ImportPostman from './ImportPostman.vue'
+import CollectionHeadersModal from './CollectionHeadersModal.vue'
+import EnvModal from './EnvModal.vue'
 
 const tree = useTreeStore()
 const tabs = useTabsStore()
+const env = useEnvStore()
 const message = uiMessage()
 
 type LitreeNode = TreeOption & {
@@ -100,6 +104,27 @@ const selectedKeys = ref<string[]>([])
 
 /** 集合面板折叠状态（Postman 式 section header） */
 const collectionsOpen = ref(true)
+/** 环境面板折叠状态 + 编辑弹窗 */
+const envOpen = ref(true)
+const showEnvModal = ref(false)
+const envEditId = ref<string | null>(null)
+
+function openEnvModal(id: string | null) {
+  envEditId.value = id
+  showEnvModal.value = true
+}
+
+function delEnv(e: EnvItem) {
+  confirmDanger({
+    title: '删除环境',
+    content: `确定删除环境「${e.name}」？`,
+    onPositiveClick: () => env.remove(e.id),
+  })
+}
+
+onMounted(() => {
+  void env.load()
+})
 
 function onUpdateSelected(keys: string[]) {
   selectedKeys.value = keys
@@ -178,6 +203,9 @@ const menuY = ref(0)
 const menuOption = ref<LitreeNode | null>(null)
 const showCurlImport = ref(false)
 const showPostmanImport = ref(false)
+/** 集合级请求头弹窗 */
+const showHeadersModal = ref(false)
+const headersTarget = ref<LitreeNode | null>(null)
 
 function nodeProps({ option }: { option: TreeOption }) {
   return {
@@ -211,6 +239,7 @@ const menuOptions = computed<DropdownOption[]>(() => {
     { label: '新建 gRPC 请求', key: 'new-grpc' },
     { label: '新建文件夹', key: 'new-folder' },
     { type: 'divider', key: 'd1' },
+    { label: '请求头…', key: 'coll-headers' },
     { label: '重命名', key: 'rename' },
     { type: 'divider', key: 'd2' },
     { label: '删除', key: 'delete' },
@@ -230,6 +259,10 @@ function onMenuSelect(key: string) {
       return void newRequestIn(o, 'grpc')
     case 'new-folder':
       return void newFolder(o)
+    case 'coll-headers':
+      headersTarget.value = o
+      showHeadersModal.value = true
+      return
     case 'rename':
       return void renameNode(o)
     case 'move':
@@ -336,8 +369,19 @@ function deleteNode(o: LitreeNode) {
 
 /* ---------- 拖拽排序（MVP：同层级同类节点） ---------- */
 
-function allowDrop({ dropPosition }: { dropPosition: 'before' | 'inside' | 'after' }) {
-  return dropPosition !== 'inside'
+/** 拖放规则：before/after = 同层级同类排序（原有）；inside = 请求入文件夹/集合、文件夹入集合顶层 */
+function allowDrop({
+  node,
+  dropPosition,
+}: {
+  node: TreeOption
+  dropPosition: 'before' | 'inside' | 'after'
+}) {
+  if (dropPosition !== 'inside') return true
+  const t = node as LitreeNode
+  // inside 的目标只能是集合或文件夹（请求没有子级）
+  if (t.kind === 'request') return false
+  return true
 }
 
 async function onDrop({
@@ -351,9 +395,33 @@ async function onDrop({
 }) {
   const d = dragNode as LitreeNode
   const t = node as LitreeNode
+  /* inside：移动语义 */
+  if (dropPosition === 'inside') {
+    try {
+      if (d.kind === 'request' && (t.kind === 'folder' || t.kind === 'collection')) {
+        await tree.moveRequest(d.refId, t.kind === 'folder' ? t.refId : null)
+        ensureExpanded(String(t.key))
+        message.success('已移动')
+      } else if (d.kind === 'folder' && t.kind === 'collection') {
+        await tree.moveFolder(d.refId, null)
+        ensureExpanded(String(t.key))
+        message.success('已移动')
+      } else if (d.kind === 'folder' && t.kind === 'folder') {
+        if (d.refId === t.refId) return
+        await tree.moveFolder(d.refId, t.refId)
+        ensureExpanded(String(t.key))
+        message.success('已移动')
+      } else {
+        message.warning('集合不支持拖拽移动')
+      }
+    } catch (e) {
+      message.error(String(e))
+    }
+    return
+  }
   if (d.kind === 'collection' || t.kind === 'collection') return
   if (d.kind !== t.kind || d.parentId !== t.parentId || d.collectionId !== t.collectionId) {
-    message.warning('仅支持同层级同类节点排序；跨文件夹请用右键「移动到…」')
+    message.warning('仅支持同层级同类节点排序；跨层级请直接拖入目标文件夹')
     return
   }
   const sib = tree.siblingsOf(d.refId)
@@ -425,6 +493,35 @@ async function onDrop({
         </n-button>
       </div>
     </div>
+    <div class="section-header" @click="envOpen = !envOpen">
+      <n-icon :size="11" class="section-chev" :class="{ open: envOpen }">
+        <ChevronForwardOutline />
+      </n-icon>
+      <span>环境</span>
+      <span class="section-add" title="新建环境" @click.stop="openEnvModal(null)">＋</span>
+    </div>
+    <div v-show="envOpen" class="env-list">
+      <div v-if="env.items.length === 0" class="env-empty">暂无环境（可选）</div>
+      <div
+        v-for="e in env.items"
+        :key="e.id"
+        class="env-row"
+        :class="{ active: env.activeId === e.id }"
+        :title="env.activeId === e.id ? '点击停用' : '点击启用该环境'"
+        @click="env.setActive(env.activeId === e.id ? null : e.id)"
+      >
+        <span class="env-dot" />
+        <span class="env-name">{{ e.name }}</span>
+        <span class="env-tools">
+          <n-button quaternary circle size="tiny" class="env-btn" title="编辑" @click.stop="openEnvModal(e.id)">
+            <n-icon :size="12"><PencilOutline /></n-icon>
+          </n-button>
+          <n-button quaternary circle size="tiny" class="env-btn" title="删除" @click.stop="delEnv(e)">
+            <n-icon :size="12"><TrashOutline /></n-icon>
+          </n-button>
+        </span>
+      </div>
+    </div>
     <div class="sidebar-foot">
       <n-button v-if="tree.collections.length > 0" size="small" @click="newCollection">
         <template #icon>
@@ -445,5 +542,11 @@ async function onDrop({
     />
     <ImportCurl v-model:show="showCurlImport" />
     <ImportPostman v-model:show="showPostmanImport" />
+    <CollectionHeadersModal
+      v-model:show="showHeadersModal"
+      :collection-id="headersTarget?.refId ?? ''"
+      :collection-name="String(headersTarget?.label ?? '')"
+    />
+    <EnvModal v-model:show="showEnvModal" :edit-id="envEditId" />
   </div>
 </template>

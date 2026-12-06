@@ -8,6 +8,7 @@ pub struct Db(pub Mutex<Connection>);
 const SQL_V1: &str = include_str!("../migrations/001_init.sql");
 const SQL_V2: &str = "ALTER TABLE credentials ADD COLUMN payload TEXT;\nALTER TABLE credentials ADD COLUMN host TEXT;\nALTER TABLE credentials ADD COLUMN obtained_note TEXT;";
 const SQL_V3: &str = "ALTER TABLE credentials ADD COLUMN cipher TEXT;";
+const SQL_V4: &str = "ALTER TABLE collections ADD COLUMN headers_json TEXT NOT NULL DEFAULT '[]';";
 
 pub fn init(app: &AppHandle) -> Result<Db, Box<dyn std::error::Error>> {
     let dir = app.path().app_data_dir()?;
@@ -20,7 +21,7 @@ pub fn init(app: &AppHandle) -> Result<Db, Box<dyn std::error::Error>> {
     Ok(Db(Mutex::new(conn)))
 }
 
-/// user_version 手写迁移：v1 初始 schema；v2 credentials 运行态列；v3 cipher（AES-GCM 密文）
+/// user_version 手写迁移：v1 初始 schema；v2 credentials 运行态列；v3 cipher（AES-GCM 密文）；v4 集合级 headers
 fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if version < 1 {
@@ -34,6 +35,10 @@ fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     if version < 3 {
         conn.execute_batch(SQL_V3)?;
         conn.pragma_update(None, "user_version", 3)?;
+    }
+    if version < 4 {
+        conn.execute_batch(SQL_V4)?;
+        conn.pragma_update(None, "user_version", 4)?;
     }
     Ok(())
 }

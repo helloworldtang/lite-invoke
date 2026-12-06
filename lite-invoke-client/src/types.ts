@@ -14,6 +14,8 @@ export interface CollectionDto {
   id: string
   name: string
   description: string
+  /** 集合级请求头（KvRow JSON 数组字符串） */
+  headersJson: string
   children: NodeDto[]
 }
 
@@ -128,6 +130,8 @@ export interface ResponseDto {
   headers: [string, string][]
   contentType: string
   bodyText: string
+  /** 二进制类响应（image/*）的 base64；文本类为 null */
+  bodyBase64?: string | null
   bodyTruncated: boolean
   bodySize: number
   timeMs: number

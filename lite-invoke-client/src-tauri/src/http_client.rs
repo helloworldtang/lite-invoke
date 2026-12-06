@@ -1,4 +1,6 @@
 use crate::commands::AppError;
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -52,6 +54,8 @@ pub struct ResponseDto {
     pub headers: Vec<[String; 2]>,
     pub content_type: String,
     pub body_text: String,
+    /// 二进制类响应（image/*）的 base64 编码；文本类为 None（body_text 即原文）
+    pub body_base64: Option<String>,
     pub body_truncated: bool,
     pub body_size: u64,
     pub time_ms: u64,
@@ -301,6 +305,12 @@ pub async fn perform(
         buf.extend_from_slice(&chunk);
     }
 
+    let body_base64 = if content_type.starts_with("image/") && !buf.is_empty() {
+        Some(STANDARD.encode(&buf))
+    } else {
+        None
+    };
+
     Ok(ResponseDto {
         ok: true,
         status: Some(status.as_u16()),
@@ -313,6 +323,7 @@ pub async fn perform(
         headers,
         content_type,
         body_text: String::from_utf8_lossy(&buf).into_owned(),
+        body_base64,
         body_truncated: truncated,
         body_size: buf.len() as u64,
         timing: Some(TimingDto {

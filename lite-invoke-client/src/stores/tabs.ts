@@ -2,6 +2,7 @@ import { Channel } from '@tauri-apps/api/core'
 import { defineStore } from 'pinia'
 import { invoke } from '@tauri-apps/api/core'
 import { computed, ref } from 'vue'
+import { uiMessage } from '../composables/ui'
 import {
   buildGrpcSpec,
   buildSendSpec,
@@ -18,6 +19,7 @@ import {
   type SseEvent,
   type SseState,
 } from '../types'
+import { substitute, useEnvStore } from './env'
 import { useStatsStore } from './stats'
 import { useTreeStore } from './tree'
 
@@ -37,6 +39,33 @@ export interface ResponseState {
 }
 
 const WORKSPACE_KEY = 'ui.workspace'
+
+/** 环境变量 {{key}} 替换：作用于 URL/参数/Header/Body 原文；未命中 key 汇总提示一次 */
+function applyEnvSubstitution(spec: ReturnType<typeof buildSendSpec>): void {
+  const vars = useEnvStore().activeVars
+  if (!vars.length) return
+  const missing = new Set<string>()
+  const rep = (s: string): string => {
+    const r = substitute(s, vars)
+    for (const m of r.missing) missing.add(m)
+    return r.text
+  }
+  spec.url = rep(spec.url)
+  for (const kv of spec.query) kv.value = rep(kv.value)
+  for (const kv of spec.headers) {
+    kv.key = rep(kv.key)
+    kv.value = rep(kv.value)
+  }
+  for (const kv of spec.body.urlencoded) kv.value = rep(kv.value)
+  if (spec.body.raw) spec.body.raw = rep(spec.body.raw)
+  if (missing.size) {
+    try {
+      uiMessage().warning(`未解析的环境变量：${Array.from(missing).join('、')}（已按原文发送）`)
+    } catch {
+      /* message api 未初始化时静默 */
+    }
+  }
+}
 
 export const useTabsStore = defineStore('tabs', () => {
   const tabs = ref<Tab[]>([])
@@ -163,6 +192,21 @@ export const useTabsStore = defineStore('tabs', () => {
     if (!t || t.draftType === 'grpc') return
     const spec = buildSendSpec(t.draftConfig)
     if (!spec.url.trim()) return
+    // 集合级 Header 合并：集合头在前；同名 Key 请求级覆盖（大小写不敏感）
+    const collHeaders = useTreeStore()
+      .headersOf(t.saved.collectionId)
+      .filter(h => h.enabled && h.key.trim())
+    if (collHeaders.length) {
+      const reqKeys = new Set(
+        spec.headers.filter(h => h.enabled).map(h => h.key.trim().toLowerCase()),
+      )
+      const merged = collHeaders
+        .filter(h => !reqKeys.has(h.key.trim().toLowerCase()))
+        .map(h => ({ key: h.key, value: h.value, enabled: true }))
+      spec.headers = [...merged, ...spec.headers]
+    }
+    // 环境变量 {{key}} 替换（含集合头与请求头）
+    applyEnvSubstitution(spec)
     responses.value[t.requestId] = { loading: true, dto: responses.value[t.requestId]?.dto ?? null }
     try {
       const dto = await invoke<ResponseDto>('send_http_request', {
@@ -273,6 +317,17 @@ export const useTabsStore = defineStore('tabs', () => {
     if (!t || t.draftType !== 'grpc') return
     const spec = buildGrpcSpec(t.draftConfig, settingsOf(t.draftConfig))
     if (!spec.endpoint.trim() || !spec.protoSource.trim() || !spec.service || !spec.method) return
+    // 环境变量 {{key}} 替换（endpoint/metadata/bodyJson）
+    const vars = useEnvStore().activeVars
+    if (vars.length) {
+      const rep = (s: string): string => substitute(s, vars).text
+      spec.endpoint = rep(spec.endpoint)
+      spec.bodyJson = rep(spec.bodyJson)
+      for (const kv of spec.metadata) {
+        kv.key = rep(kv.key)
+        kv.value = rep(kv.value)
+      }
+    }
     grpcMap.value[t.requestId] = { loading: true, result: grpcMap.value[t.requestId]?.result ?? null }
     try {
       const result = await invoke<GrpcResultDto>('grpc_invoke', {

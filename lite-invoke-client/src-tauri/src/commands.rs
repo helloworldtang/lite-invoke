@@ -181,7 +181,7 @@ fn build_children(
 pub fn load_tree(db: State<Db>) -> CmdResult<Vec<CollectionDto>> {
     let conn = conn(&db);
     let mut stmt = conn.prepare(
-        "SELECT id, name, description FROM collections ORDER BY name COLLATE NOCASE, created_at",
+        "SELECT id, name, description, headers_json FROM collections ORDER BY name COLLATE NOCASE, created_at",
     )?;
     let cols = stmt
         .query_map([], |r| {
@@ -189,17 +189,19 @@ pub fn load_tree(db: State<Db>) -> CmdResult<Vec<CollectionDto>> {
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut out = Vec::with_capacity(cols.len());
-    for (id, name, description) in cols {
+    for (id, name, description, headers_json) in cols {
         let children = build_children(&conn, &id, None)?;
         out.push(CollectionDto {
             id,
             name,
             description,
+            headers_json,
             children,
         });
     }
@@ -219,6 +221,27 @@ pub fn create_collection(db: State<Db>, name: String) -> CmdResult<String> {
         params![id, name, now],
     )?;
     Ok(id)
+}
+
+/// 保存集合级请求头（headersJson 为 KvRow JSON 数组字符串）
+#[tauri::command]
+pub fn save_collection_headers(
+    db: State<Db>,
+    id: String,
+    headers_json: String,
+) -> CmdResult<()> {
+    let conn = conn(&db);
+    // 宽松校验：必须是 JSON 数组
+    let parsed: serde_json::Value =
+        serde_json::from_str(&headers_json).map_err(|e| AppError::Other(format!("headersJson 不是合法 JSON：{e}")))?;
+    if !parsed.is_array() {
+        return Err(AppError::Other("headersJson 必须是数组".into()));
+    }
+    conn.execute(
+        "UPDATE collections SET headers_json = ?1, updated_at = ?2 WHERE id = ?3",
+        params![headers_json, now_ms(), id],
+    )?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -466,6 +489,65 @@ pub fn move_request(db: State<Db>, id: String, folder_id: Option<String>) -> Cmd
     conn.execute(
         "UPDATE requests SET folder_id = ?1, sort_order = ?2, updated_at = ?3 WHERE id = ?4",
         params![folder_id, sort_order, now, id],
+    )?;
+    Ok(())
+}
+
+/// 移动文件夹到另一文件夹下（null = 集合顶层）：仅同集合，禁止移入自身子树
+#[tauri::command]
+pub fn move_folder(db: State<Db>, id: String, target_folder_id: Option<String>) -> CmdResult<()> {
+    let conn = conn(&db);
+    let collection_id: String = conn
+        .query_row(
+            "SELECT collection_id FROM folders WHERE id = ?1",
+            params![id],
+            |r| r.get(0),
+        )
+        .map_err(|_| AppError::Other("文件夹不存在".into()))?;
+    if let Some(tid) = &target_folder_id {
+        if tid == &id {
+            return Err(AppError::Other("不能移动到自身".into()));
+        }
+        let target: Option<String> = conn
+            .query_row(
+                "SELECT collection_id FROM folders WHERE id = ?1",
+                params![tid],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if target.as_deref() != Some(collection_id.as_str()) {
+            return Err(AppError::Other("目标文件夹不属于同一集合".into()));
+        }
+        // 沿目标的 parent 链回溯：途中遇到 id = 目标在 id 子树内，禁止（防环）
+        let mut cur = target_folder_id.clone();
+        let mut hops = 0;
+        while let Some(cid) = cur {
+            if cid == id {
+                return Err(AppError::Other("不能移动到自己的子文件夹内".into()));
+            }
+            if hops > 32 {
+                break;
+            }
+            cur = conn
+                .query_row(
+                    "SELECT parent_id FROM folders WHERE id = ?1",
+                    params![cid],
+                    |r| r.get::<_, Option<String>>(0),
+                )
+                .optional()?
+                .flatten();
+            hops += 1;
+        }
+    }
+    let now = now_ms();
+    let sort_order: i64 = conn.query_row(
+        "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM folders WHERE collection_id = ?1 AND parent_id IS ?2",
+        params![collection_id, target_folder_id],
+        |r| r.get(0),
+    )?;
+    conn.execute(
+        "UPDATE folders SET parent_id = ?1, sort_order = ?2, updated_at = ?3 WHERE id = ?4",
+        params![target_folder_id, sort_order, now, id],
     )?;
     Ok(())
 }

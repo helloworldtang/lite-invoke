@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { invoke } from '@tauri-apps/api/core'
 import { ref } from 'vue'
-import { defaultConfig, type CollectionDto, type NodeDto, type RequestType } from '../types'
+import { defaultConfig, type CollectionDto, type KvRow, type NodeDto, type RequestType } from '../types'
 
 export interface NodeInfo {
   parentId: string | null
@@ -199,8 +199,34 @@ export const useTreeStore = defineStore('tree', () => {
     await load()
   }
 
+  /** 集合级请求头（KvRow[]）：发送时合并进 HTTP/SSE 请求 */
+  function headersOf(collectionId: string): KvRow[] {
+    const c = collections.value.find(x => x.id === collectionId)
+    if (!c?.headersJson) return []
+    try {
+      const arr = JSON.parse(c.headersJson)
+      return Array.isArray(arr) ? (arr as KvRow[]) : []
+    } catch {
+      return []
+    }
+  }
+
+  async function saveCollectionHeaders(collectionId: string, headers: KvRow[]) {
+    await invoke('save_collection_headers', {
+      id: collectionId,
+      headersJson: JSON.stringify(headers),
+    })
+    await load()
+  }
+
   async function moveRequest(id: string, folderId: string | null) {
     await invoke('move_request', { id, folderId })
+    await load()
+  }
+
+  /** 移动文件夹到另一文件夹下（null = 集合顶层）；仅同集合，后端校验防移入自身子树 */
+  async function moveFolder(id: string, targetFolderId: string | null) {
+    await invoke('move_folder', { id, targetFolderId })
     await load()
   }
 
@@ -239,6 +265,9 @@ export const useTreeStore = defineStore('tree', () => {
     duplicateRequest,
     deleteRequest,
     moveRequest,
+    moveFolder,
+    headersOf,
+    saveCollectionHeaders,
     reorder,
   }
 })

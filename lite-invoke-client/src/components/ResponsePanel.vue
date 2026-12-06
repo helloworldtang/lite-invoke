@@ -66,6 +66,21 @@ const ctShort = computed(() => {
   return ct.split(';')[0].trim()
 })
 
+/* ---------- 预览（HTML 沙箱渲染 / 图片 data URL） ---------- */
+const isHtmlPreview = computed(() => ctShort.value.includes('html'))
+const isImagePreview = computed(() => ctShort.value.startsWith('image/') && !ctShort.value.includes('svg'))
+const isSvgPreview = computed(() => ctShort.value.includes('svg+xml'))
+const canPreview = computed(() => isHtmlPreview.value || isImagePreview.value || isSvgPreview.value)
+const imageSrc = computed(() => {
+  const b64 = (resp.value.dto as unknown as { bodyBase64?: string | null } | null)?.bodyBase64
+  if (!b64) return ''
+  return `data:${ctShort.value};base64,${b64}`
+})
+const svgSrc = computed(() => {
+  const text = resp.value.dto?.bodyText ?? ''
+  return `data:${ctShort.value};base64,${btoa(unescape(encodeURIComponent(text)))}`
+})
+
 /* ---------- Response Time 分解（Postman 式瀑布） ---------- */
 
 const showTiming = ref(false)
@@ -362,12 +377,33 @@ watch(
         <button class="resp-tab" :class="{ active: activePane === 'body' }" @click="activePane = 'body'">
           响应体
         </button>
+        <button
+          v-if="canPreview"
+          class="resp-tab"
+          :class="{ active: activePane === 'preview' }"
+          @click="activePane = 'preview'"
+        >
+          预览
+        </button>
         <button class="resp-tab" :class="{ active: activePane === 'headers' }" @click="activePane = 'headers'">
           Headers ({{ resp.dto.headers.length }})
         </button>
         <button class="resp-tab" :class="{ active: activePane === 'history' }" @click="activePane = 'history'">
           历史 ({{ history.length }})
         </button>
+      </div>
+
+      <div v-if="activePane === 'preview'" class="resp-preview">
+        <iframe
+          v-if="isHtmlPreview"
+          sandbox=""
+          :srcdoc="resp.dto.bodyText"
+          class="preview-frame"
+          title="响应预览"
+        />
+        <img v-else-if="isImagePreview && imageSrc" :src="imageSrc" class="preview-img" alt="响应图片" />
+        <img v-else-if="isSvgPreview && svgSrc" :src="svgSrc" class="preview-img" alt="响应 SVG" />
+        <div v-else class="resp-empty">该类型暂不支持预览</div>
       </div>
 
       <div v-if="activePane === 'body'" class="resp-body-wrap">
@@ -532,6 +568,32 @@ watch(
   display: flex;
   flex-direction: column;
   padding-top: 8px;
+}
+
+.resp-preview {
+  flex: 1;
+  min-height: 0;
+  margin-top: 8px;
+  border: 0.5px solid #f2f2f2;
+  border-radius: 6px;
+  overflow: auto;
+  background: #fff;
+}
+
+.preview-frame {
+  width: 100%;
+  height: 100%;
+  border: none;
+  display: block;
+}
+
+.preview-img {
+  max-width: 100%;
+  max-height: 100%;
+  display: block;
+  margin: 0 auto;
+  padding: 12px;
+  object-fit: contain;
 }
 
 .resp-scroll {

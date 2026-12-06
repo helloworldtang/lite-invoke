@@ -154,6 +154,78 @@ body {
   --n-border: 1px solid #d1d5db;
   --n-text-color: #374151;
 }
+.section-add {
+  margin-left: auto;
+  color: #9ca3af;
+  font-weight: 400;
+  padding: 0 4px;
+  border-radius: 4px;
+  visibility: hidden;
+}
+.section-header:hover .section-add {
+  visibility: visible;
+}
+.section-add:hover {
+  color: #ff6c37;
+  background: #fff0ea;
+}
+
+/* ---------- 环境列表 ---------- */
+.env-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.env-empty {
+  font-size: 12px;
+  color: #9ca3af;
+  padding: 6px 4px 0 18px;
+}
+.env-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px 4px 22px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  color: #374151;
+}
+.env-row:hover {
+  background: #f5f5f5;
+}
+.env-row.active {
+  background: #fff0ea;
+}
+.env-row.active .env-name {
+  color: #d03e0a;
+  font-weight: 600;
+}
+.env-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #d1d5db;
+  flex: none;
+}
+.env-row.active .env-dot {
+  background: #ff6c37;
+}
+.env-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.env-tools {
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.env-row:hover .env-tools {
+  opacity: 1;
+}
 .sidebar {
   display: flex;
   flex-direction: column;

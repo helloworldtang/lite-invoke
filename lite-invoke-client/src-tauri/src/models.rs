@@ -6,6 +6,8 @@ pub struct CollectionDto {
     pub id: String,
     pub name: String,
     pub description: String,
+    /// 集合级请求头（KvRow JSON 数组字符串；前端解析）
+    pub headers_json: String,
     pub children: Vec<NodeDto>,
 }
 
