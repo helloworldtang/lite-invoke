@@ -18,4 +18,4 @@ tccli cos upload --bucket liteinvoke-download-1255579731 \
   --region ap-shanghai --profile exomind-sh
 
 curl -sI --max-time 15 "https://liteinvoke-download-1255579731.cos.ap-shanghai.myqcloud.com/update.json" | head -1
-echo "✅ update.json 已更新（$TAG）"
+echo "✅ update.json 已更新（${TAG}）"
