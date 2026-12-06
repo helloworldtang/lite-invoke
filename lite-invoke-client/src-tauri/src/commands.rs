@@ -535,7 +535,7 @@ pub fn move_folder(
     target_folder_id: Option<String>,
     target_collection_id: Option<String>,
 ) -> CmdResult<()> {
-    let conn = conn(&db);
+    let mut conn = conn(&db);
     let collection_id: String = conn
         .query_row(
             "SELECT collection_id FROM folders WHERE id = ?1",
@@ -595,34 +595,38 @@ pub fn move_folder(
         }
     }
     let now = now_ms();
-    let sort_order: i64 = conn.query_row(
+    // 写入段包事务：文件夹本体 + 子树级联必须原子成功（否则部分提交会把子孙留在旧集合）
+    let tx = conn.transaction()?;
+    let sort_order: i64 = tx.query_row(
         "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM folders WHERE collection_id = ?1 AND parent_id IS ?2",
         params![dest_collection, target_folder_id],
         |r| r.get(0),
     )?;
-    conn.execute(
+    tx.execute(
         "UPDATE folders SET collection_id = ?1, parent_id = ?2, sort_order = ?3, updated_at = ?4 WHERE id = ?5",
         params![dest_collection, target_folder_id, sort_order, now, id],
     )?;
     if dest_collection != collection_id {
         // 跨集合：子树里所有后代文件夹与其下请求级联换集合（CTE 收集子树）
-        conn.execute(
+        // 注意递归项 JOIN 不给 sub 起别名——起了别名原名即失效（no such column: sub.id 教训）
+        tx.execute(
             "WITH RECURSIVE sub(id) AS (
                 SELECT id FROM folders WHERE id = ?1
                 UNION ALL
-                SELECT f.id FROM folders f JOIN sub s ON f.parent_id = sub.id
+                SELECT f.id FROM folders f JOIN sub ON f.parent_id = sub.id
             ) UPDATE folders SET collection_id = ?2, updated_at = ?3 WHERE id IN (SELECT id FROM sub WHERE id != ?1)",
             params![id, dest_collection, now],
         )?;
-        conn.execute(
+        tx.execute(
             "WITH RECURSIVE sub(id) AS (
                 SELECT id FROM folders WHERE id = ?1
                 UNION ALL
-                SELECT f.id FROM folders f JOIN sub s ON f.parent_id = sub.id
+                SELECT f.id FROM folders f JOIN sub ON f.parent_id = sub.id
             ) UPDATE requests SET collection_id = ?2, updated_at = ?3 WHERE folder_id IN (SELECT id FROM sub)",
             params![id, dest_collection, now],
         )?;
     }
+    tx.commit()?;
     Ok(())
 }
 

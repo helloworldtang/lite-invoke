@@ -1,6 +1,6 @@
 {
   "name": "liteinvoke-cli",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "LiteInvoke CLI — 无 GUI 运行 LiteInvoke 集合：请求顺序执行 + 结果报告（对齐 Postman CLI 概念）",
   "type": "module",
   "bin": {
