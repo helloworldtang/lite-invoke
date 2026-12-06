@@ -1,6 +1,6 @@
 [package]
 name = "lite-invoke"
-version = "0.2.0"
+version = "0.2.1"
 description = "LiteInvoke - 本地优先的轻量 API 调度工具"
 edition = "2024"
 
