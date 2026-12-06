@@ -219,14 +219,22 @@ export const useTreeStore = defineStore('tree', () => {
     await load()
   }
 
-  async function moveRequest(id: string, folderId: string | null) {
-    await invoke('move_request', { id, folderId })
+  async function moveRequest(id: string, folderId: string | null, targetCollectionId?: string) {
+    await invoke('move_request', {
+      id,
+      folderId,
+      targetCollectionId: targetCollectionId ?? null,
+    })
     await load()
   }
 
-  /** 移动文件夹到另一文件夹下（null = 集合顶层）；仅同集合，后端校验防移入自身子树 */
-  async function moveFolder(id: string, targetFolderId: string | null) {
-    await invoke('move_folder', { id, targetFolderId })
+  /** 移动文件夹到另一文件夹下（null = 集合顶层）；targetCollectionId 提供时跨集合级联移动，后端防移入自身子树 */
+  async function moveFolder(id: string, targetFolderId: string | null, targetCollectionId?: string) {
+    await invoke('move_folder', {
+      id,
+      targetFolderId,
+      targetCollectionId: targetCollectionId ?? null,
+    })
     await load()
   }
 

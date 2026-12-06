@@ -395,22 +395,26 @@ async function onDrop({
 }) {
   const d = dragNode as LitreeNode
   const t = node as LitreeNode
-  /* inside：移动语义 */
+  /* inside：移动语义（支持跨集合） */
   if (dropPosition === 'inside') {
     try {
-      if (d.kind === 'request' && (t.kind === 'folder' || t.kind === 'collection')) {
-        await tree.moveRequest(d.refId, t.kind === 'folder' ? t.refId : null)
+      if (d.kind === 'request' && t.kind === 'folder') {
+        await tree.moveRequest(d.refId, t.refId, t.collectionId)
         ensureExpanded(String(t.key))
-        message.success('已移动')
+        message.success(d.collectionId === t.collectionId ? '已移动' : '已移动到目标集合')
+      } else if (d.kind === 'request' && t.kind === 'collection') {
+        await tree.moveRequest(d.refId, null, t.refId)
+        ensureExpanded(String(t.key))
+        message.success(d.collectionId === t.refId ? '已移动' : '已移动到目标集合')
       } else if (d.kind === 'folder' && t.kind === 'collection') {
-        await tree.moveFolder(d.refId, null)
+        await tree.moveFolder(d.refId, null, t.refId)
         ensureExpanded(String(t.key))
-        message.success('已移动')
+        message.success(d.collectionId === t.refId ? '已移动' : '已移动到目标集合')
       } else if (d.kind === 'folder' && t.kind === 'folder') {
         if (d.refId === t.refId) return
-        await tree.moveFolder(d.refId, t.refId)
+        await tree.moveFolder(d.refId, t.refId, t.collectionId)
         ensureExpanded(String(t.key))
-        message.success('已移动')
+        message.success(d.collectionId === t.collectionId ? '已移动' : '已移动到目标集合')
       } else {
         message.warning('集合不支持拖拽移动')
       }

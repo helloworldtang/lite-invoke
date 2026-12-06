@@ -1,13 +1,25 @@
 <script setup lang="ts">
-import { SettingsOutline } from '@vicons/ionicons5'
+import { Add, SettingsOutline } from '@vicons/ionicons5'
 import { NButton, NIcon, NTab, NTabs } from 'naive-ui'
 import { ref } from 'vue'
+import { confirmDanger, uiMessage } from '../composables/ui'
 import { useTabsStore } from '../stores/tabs'
-import { confirmDanger } from '../composables/ui'
+import { useTreeStore } from '../stores/tree'
 import SettingsModal from './SettingsModal.vue'
 
 const tabs = useTabsStore()
+const tree = useTreeStore()
 const showSettings = ref(false)
+
+/** tab 栏「＋」：智能落点新建请求（选中集合 → 默认集合 → 自动建默认集合） */
+async function quickNew() {
+  try {
+    const { id } = await tree.createRequestSmart({ type: 'http' })
+    await tabs.open(id)
+  } catch (e) {
+    uiMessage().error(String(e))
+  }
+}
 
 function onClose(id: string | number) {
   const requestId = String(id)
@@ -47,6 +59,9 @@ function onClose(id: string | number) {
         </n-tab>
       </n-tabs>
       <div v-else class="tabbar-empty" />
+      <n-button quaternary size="small" title="新建请求" @click="quickNew">
+        <n-icon :size="15"><Add /></n-icon>
+      </n-button>
       <n-button quaternary size="small" title="设置（云端登录等）" @click="showSettings = true">
         <n-icon :size="15"><SettingsOutline /></n-icon>
       </n-button>

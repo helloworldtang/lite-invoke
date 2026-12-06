@@ -459,7 +459,12 @@ pub fn delete_request(db: State<Db>, id: String) -> CmdResult<()> {
 }
 
 #[tauri::command]
-pub fn move_request(db: State<Db>, id: String, folder_id: Option<String>) -> CmdResult<()> {
+pub fn move_request(
+    db: State<Db>,
+    id: String,
+    folder_id: Option<String>,
+    target_collection_id: Option<String>,
+) -> CmdResult<()> {
     let conn = conn(&db);
     let collection_id: String = conn
         .query_row(
@@ -468,6 +473,23 @@ pub fn move_request(db: State<Db>, id: String, folder_id: Option<String>) -> Cmd
             |r| r.get(0),
         )
         .map_err(|_| AppError::Other("请求不存在".into()))?;
+    // 跨集合移动：target_collection_id 提供时切换集合（Postman 语义：拖到别的集合 = 移过去）
+    let dest_collection = match &target_collection_id {
+        Some(cid) => {
+            let exists: Option<String> = conn
+                .query_row(
+                    "SELECT id FROM collections WHERE id = ?1",
+                    params![cid],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if exists.is_none() {
+                return Err(AppError::Other("目标集合不存在".into()));
+            }
+            cid.clone()
+        }
+        None => collection_id.clone(),
+    };
     if let Some(fid) = &folder_id {
         let target: Option<String> = conn
             .query_row(
@@ -476,26 +498,43 @@ pub fn move_request(db: State<Db>, id: String, folder_id: Option<String>) -> Cmd
                 |r| r.get(0),
             )
             .optional()?;
-        if target.as_deref() != Some(collection_id.as_str()) {
-            return Err(AppError::Other("目标文件夹不属于同一集合".into()));
+        if target.as_deref() != Some(dest_collection.as_str()) {
+            return Err(AppError::Other("目标文件夹不属于目标集合".into()));
+        }
+    } else if target_collection_id.is_some() {
+        let exists: Option<String> = conn
+            .query_row(
+                "SELECT id FROM collections WHERE id = ?1",
+                params![dest_collection],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if exists.is_none() {
+            return Err(AppError::Other("目标集合不存在".into()));
         }
     }
     let now = now_ms();
     let sort_order: i64 = conn.query_row(
         "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM requests WHERE collection_id = ?1 AND folder_id IS ?2",
-        params![collection_id, folder_id],
+        params![dest_collection, folder_id],
         |r| r.get(0),
     )?;
     conn.execute(
-        "UPDATE requests SET folder_id = ?1, sort_order = ?2, updated_at = ?3 WHERE id = ?4",
-        params![folder_id, sort_order, now, id],
+        "UPDATE requests SET collection_id = ?1, folder_id = ?2, sort_order = ?3, updated_at = ?4 WHERE id = ?5",
+        params![dest_collection, folder_id, sort_order, now, id],
     )?;
     Ok(())
 }
 
-/// 移动文件夹到另一文件夹下（null = 集合顶层）：仅同集合，禁止移入自身子树
+/// 移动文件夹：target_folder_id = 目标父文件夹（null = 顶层）；
+/// target_collection_id 提供时跨集合移动（整个子树连同其下请求级联换集合），禁止移入自身子树
 #[tauri::command]
-pub fn move_folder(db: State<Db>, id: String, target_folder_id: Option<String>) -> CmdResult<()> {
+pub fn move_folder(
+    db: State<Db>,
+    id: String,
+    target_folder_id: Option<String>,
+    target_collection_id: Option<String>,
+) -> CmdResult<()> {
     let conn = conn(&db);
     let collection_id: String = conn
         .query_row(
@@ -504,6 +543,22 @@ pub fn move_folder(db: State<Db>, id: String, target_folder_id: Option<String>) 
             |r| r.get(0),
         )
         .map_err(|_| AppError::Other("文件夹不存在".into()))?;
+    let dest_collection = match &target_collection_id {
+        Some(cid) => {
+            let exists: Option<String> = conn
+                .query_row(
+                    "SELECT id FROM collections WHERE id = ?1",
+                    params![cid],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if exists.is_none() {
+                return Err(AppError::Other("目标集合不存在".into()));
+            }
+            cid.clone()
+        }
+        None => collection_id.clone(),
+    };
     if let Some(tid) = &target_folder_id {
         if tid == &id {
             return Err(AppError::Other("不能移动到自身".into()));
@@ -515,8 +570,8 @@ pub fn move_folder(db: State<Db>, id: String, target_folder_id: Option<String>) 
                 |r| r.get(0),
             )
             .optional()?;
-        if target.as_deref() != Some(collection_id.as_str()) {
-            return Err(AppError::Other("目标文件夹不属于同一集合".into()));
+        if target.as_deref() != Some(dest_collection.as_str()) {
+            return Err(AppError::Other("目标文件夹不属于目标集合".into()));
         }
         // 沿目标的 parent 链回溯：途中遇到 id = 目标在 id 子树内，禁止（防环）
         let mut cur = target_folder_id.clone();
@@ -542,13 +597,32 @@ pub fn move_folder(db: State<Db>, id: String, target_folder_id: Option<String>) 
     let now = now_ms();
     let sort_order: i64 = conn.query_row(
         "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM folders WHERE collection_id = ?1 AND parent_id IS ?2",
-        params![collection_id, target_folder_id],
+        params![dest_collection, target_folder_id],
         |r| r.get(0),
     )?;
     conn.execute(
-        "UPDATE folders SET parent_id = ?1, sort_order = ?2, updated_at = ?3 WHERE id = ?4",
-        params![target_folder_id, sort_order, now, id],
+        "UPDATE folders SET collection_id = ?1, parent_id = ?2, sort_order = ?3, updated_at = ?4 WHERE id = ?5",
+        params![dest_collection, target_folder_id, sort_order, now, id],
     )?;
+    if dest_collection != collection_id {
+        // 跨集合：子树里所有后代文件夹与其下请求级联换集合（CTE 收集子树）
+        conn.execute(
+            "WITH RECURSIVE sub(id) AS (
+                SELECT id FROM folders WHERE id = ?1
+                UNION ALL
+                SELECT f.id FROM folders f JOIN sub s ON f.parent_id = sub.id
+            ) UPDATE folders SET collection_id = ?2, updated_at = ?3 WHERE id IN (SELECT id FROM sub WHERE id != ?1)",
+            params![id, dest_collection, now],
+        )?;
+        conn.execute(
+            "WITH RECURSIVE sub(id) AS (
+                SELECT id FROM folders WHERE id = ?1
+                UNION ALL
+                SELECT f.id FROM folders f JOIN sub s ON f.parent_id = sub.id
+            ) UPDATE requests SET collection_id = ?2, updated_at = ?3 WHERE folder_id IN (SELECT id FROM sub)",
+            params![id, dest_collection, now],
+        )?;
+    }
     Ok(())
 }
 

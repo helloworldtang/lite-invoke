@@ -345,7 +345,7 @@ async function refreshCloudList() {
       <div class="set-field">
         <label>高级设置</label>
         <n-checkbox v-model:checked="advanced" size="small">
-          <span class="set-muted">修改服务地址（默认配置适用于绝大多数场景）</span>
+          <span class="set-muted">勾选以修改服务地址（默认配置适用于绝大多数场景）</span>
         </n-checkbox>
       </div>
       <div class="set-field">
