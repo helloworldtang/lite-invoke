@@ -4,9 +4,9 @@ Monorepo 四件：`lite-invoke-client`（Tauri v2 桌面端）/ `lite-invoke-ser
 
 ## 发版流程（客户端三平台）
 
-### 0. 版本号三处同步
+### 0. 版本号四处同步
 
-发版前先把三处 version 改到目标版本：`lite-invoke-client/src-tauri/tauri.conf.json`、`lite-invoke-client/package.json`、`lite-invoke-cli/package.json`。
+发版前先把**四处** version 改到目标版本：`lite-invoke-client/src-tauri/tauri.conf.json`、`lite-invoke-client/src-tauri/Cargo.toml`（User-Agent 取此处的 CARGO_PKG_VERSION，漏 bump 则 UA 版本号漂移）、`lite-invoke-client/package.json`、`lite-invoke-cli/package.json`。
 
 ### 1. 质量门（全绿才打 tag）
 
