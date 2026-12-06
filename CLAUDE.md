@@ -41,9 +41,13 @@ unset https_proxy
 tccli cos upload --bucket liteinvoke-download-1255579731 \
   --local_path /tmp/liteinvoke-assets/<文件名> --cos_key <文件名> \
   --region ap-shanghai --profile exomind-sh
+# 自动更新清单（latest.json 的 GitHub URL 换成 COS 直链后上传）
+bash lite-invoke-client/scripts/make-update-json.sh vX.Y.Z
 ```
 
 tccli cos 两个坑：进度条带 `\r`，不要 `tail -1` 后 grep Succeed（会假失败），要全量输出里 grep；参数名是下划线（`--cos_key`）。
+
+**自动更新**：签名私钥在本机 `~/.tauri/liteinvoke.key`（空密码）+ GitHub Secrets（TAURI_SIGNING_PRIVATE_KEY[_PASSWORD]）；CI 用 Secrets 签名，`includeUpdaterJson` 产出 latest.json。更新端点 = COS `update.json`（稳定链接，每版重传）。macOS 构建未签名，自动更新仅 Windows/Linux 可用。
 
 ### 4. 更新下载页并部署 server
 

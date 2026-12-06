@@ -59,6 +59,9 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # 自动更新签名（createUpdaterArtifacts 产出 .sig + updater 工件）
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: lite-invoke-client
           tagName: ${{ github.ref_name }}
@@ -66,4 +69,5 @@ jobs:
           releaseBody: '全平台安装包：macOS（dmg，Apple Silicon / Intel）、Windows（msi / exe）、Linux（deb / AppImage）。数据存本机，安装即用。'
           releaseDraft: false
           prerelease: false
+          includeUpdaterJson: true
           args: ${{ matrix.args }}

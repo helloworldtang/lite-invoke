@@ -356,6 +356,13 @@ const grpcTls = computed({
     if (t.value) Object.assign(t.value.draftConfig, { tls: v })
   },
 })
+/** gRPC 自定义 CA 证书（PEM）：自签名服务端时粘贴，追加到系统信任根 */
+const grpcCaPem = computed({
+  get: () => String(t.value?.draftConfig.caPem ?? ''),
+  set: (v: string) => {
+    if (t.value) Object.assign(t.value.draftConfig, { caPem: v })
+  },
+})
 const grpcProto = computed({
   get: () => String((t.value?.draftConfig.proto as { content?: string } | undefined)?.content ?? ''),
   set: (v: string) => {
@@ -789,6 +796,18 @@ async function onSaveAs() {
             :value="grpcTls"
             size="small"
             @update:value="(v: boolean) => (grpcTls = v)"
+          />
+        </div>
+        <div v-if="grpcTls" class="grpc-ca-block">
+          <div class="grpc-label">自定义 CA 证书（PEM，可选：自签名服务端时粘贴，追加到系统信任根）</div>
+          <n-input
+            :value="grpcCaPem"
+            type="textarea"
+            :rows="4"
+            class="raw-body"
+            placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"
+            :input-props="{ spellcheck: false }"
+            @update:value="(v: string) => (grpcCaPem = v)"
           />
         </div>
         <div class="grpc-label">proto（内容随请求保存，随集合同步/导出）</div>

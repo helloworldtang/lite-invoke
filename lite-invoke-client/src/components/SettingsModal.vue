@@ -2,6 +2,9 @@
 import { NButton, NInput, NModal, NSelect, NTag } from 'naive-ui'
 import { computed, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
+import { getVersion } from '@tauri-apps/api/app'
+import { check, type Update } from '@tauri-apps/plugin-updater'
+import { relaunch } from '@tauri-apps/plugin-process'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { uiDialog, uiMessage } from '../composables/ui'
 import { useTreeStore } from '../stores/tree'
@@ -18,6 +21,77 @@ const dialog = uiDialog()
 const authBase = ref(DEFAULT_AUTH_BASE)
 const clientId = ref(DEFAULT_CLIENT_ID)
 const syncBase = ref(DEFAULT_SYNC_BASE)
+
+/* ---------- 检查更新（tauri-plugin-updater：COS update.json + 签名校验） ---------- */
+const appVersion = ref('')
+const updateChecking = ref(false)
+const updateBusy = ref(false)
+const updateReady = ref(false)
+const updateVersion = ref('')
+const updateState = ref<'idle' | 'latest' | 'available' | 'downloading' | 'error'>('idle')
+const updateStateText = computed(
+  () =>
+    ({
+      idle: '',
+      latest: '已是最新版本',
+      available: '有可用更新',
+      downloading: '下载安装中…',
+      error: '检查失败',
+    })[updateState.value] ?? '',
+)
+let pendingUpdate: Update | null = null
+
+async function checkUpdate() {
+  updateChecking.value = true
+  updateState.value = 'idle'
+  updateReady.value = false
+  try {
+    appVersion.value = await getVersion()
+  } catch {
+    appVersion.value = 'dev'
+  }
+  try {
+    const u = await check()
+    if (u) {
+      pendingUpdate = u
+      updateVersion.value = u.version
+      updateState.value = 'available'
+      updateReady.value = true
+    } else {
+      updateState.value = 'latest'
+    }
+  } catch (e) {
+    updateState.value = 'error'
+    message.error(`检查更新失败：${String(e)}`)
+  } finally {
+    updateChecking.value = false
+  }
+}
+
+async function installUpdate() {
+  const u = pendingUpdate
+  if (!u) return
+  updateBusy.value = true
+  updateState.value = 'downloading'
+  try {
+    await u.downloadAndInstall()
+    message.success('安装完成，即将重启应用')
+    await new Promise(r => setTimeout(r, 800))
+    await relaunch()
+  } catch (e) {
+    message.error(`更新安装失败：${String(e)}`)
+    updateState.value = 'error'
+  } finally {
+    updateBusy.value = false
+  }
+}
+
+watch(
+  () => props.show,
+  s => {
+    if (s) void getVersion().then(v => (appVersion.value = v)).catch(() => (appVersion.value = 'dev'))
+  },
+)
 const username = ref('')
 const password = ref('')
 const busy = ref(false)
@@ -384,6 +458,27 @@ async function refreshCloudList() {
         凭证与 token 在本机以 AES-GCM 加密存储；集合同步数据按账号隔离。
       </p>
     </div>
+
+    <div class="set-section">
+      <div class="set-section-title">关于与更新</div>
+      <div class="update-row">
+        <span class="set-muted">当前版本 v{{ appVersion }}</span>
+        <span class="update-state" :class="updateState">{{ updateStateText }}</span>
+        <n-button size="tiny" :loading="updateChecking" :disabled="updateBusy" @click="checkUpdate">
+          检查更新
+        </n-button>
+      </div>
+      <p class="set-note">
+        更新包经签名校验后安装（Windows/Linux 支持自动更新；macOS 未签名构建暂不支持，请到下载页取新包）。
+        <button
+          v-if="updateReady"
+          class="update-restart"
+          @click="installUpdate"
+        >
+          重启并升级到 v{{ updateVersion }}
+        </button>
+      </p>
+    </div>
   </n-modal>
 </template>
 
@@ -456,6 +551,44 @@ async function refreshCloudList() {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+}
+
+.update-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.update-state {
+  font-size: 12px;
+}
+
+.update-state.latest {
+  color: #3fb56e;
+}
+
+.update-state.available {
+  color: #ff6c37;
+  font-weight: 600;
+}
+
+.update-state.downloading {
+  color: #d97706;
+}
+
+.update-state.error {
+  color: #e14c3b;
+}
+
+.update-restart {
+  border: none;
+  background: none;
+  color: #3a82e6;
+  cursor: pointer;
+  font-size: 12px;
+  padding: 0;
+  text-decoration: underline;
 }
 
 .set-note {

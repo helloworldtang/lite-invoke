@@ -3,6 +3,14 @@
   "productName": "LiteInvoke",
   "version": "0.1.2",
   "identifier": "cc.aias.liteinvoke",
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://liteinvoke-download-1255579731.cos.ap-shanghai.myqcloud.com/update.json"
+      ],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZDN0MyODI5QTIwQjlFRkYKUldUL25ndWlLU2g4L0p4RVZNZk5NTS9HdVB6WXE2d3Vad2RUNW1SM1RuVGk0TEVhMERRTjBQOXAK"
+    }
+  },
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -26,6 +34,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "createUpdaterArtifacts": true,
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

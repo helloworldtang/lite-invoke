@@ -59,6 +59,7 @@ export function defaultConfig(type: RequestType): RequestConfig {
     return {
       endpoint: '',
       tls: false,
+      caPem: '',
       proto: { source: 'inline', content: '', reflection: false },
       service: '',
       method: '',
@@ -279,6 +280,8 @@ export interface GrpcSpec {
   endpoint: string
   tls: boolean
   verifyTls: boolean
+  /** 自定义 CA 证书（PEM，追加到系统信任根） */
+  caPem: string | null
   protoSource: string
   service: string
   method: string
@@ -314,6 +317,7 @@ export function buildGrpcSpec(config: RequestConfig, st: ReqSettings): GrpcSpec 
     endpoint: String(config.endpoint ?? ''),
     tls: Boolean(config.tls),
     verifyTls: st.verifyTls,
+    caPem: String(config.caPem ?? '') || null,
     protoSource: String((config.proto as { content?: string } | undefined)?.content ?? ''),
     service: String(config.service ?? ''),
     method: String(config.method ?? ''),

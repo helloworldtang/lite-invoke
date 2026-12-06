@@ -9,6 +9,8 @@ pub struct GrpcSpec {
     pub endpoint: String,
     pub tls: bool,
     pub verify_tls: bool,
+    /// 自定义 CA 证书（PEM）：追加到系统信任根之后校验
+    pub ca_pem: Option<String>,
     pub proto_source: String,
     pub service: String,
     pub method: String,
@@ -213,7 +215,13 @@ pub async fn do_invoke(
                 "gRPC 的「跳过 TLS 校验」暂不支持（tonic 0.13 限制）：请配置系统信任的自签 CA、或改用明文 h2c".into(),
             ));
         }
-        let tls = tonic::transport::ClientTlsConfig::new().with_enabled_roots();
+        let mut tls = tonic::transport::ClientTlsConfig::new().with_enabled_roots();
+        if let Some(pem) = &spec.ca_pem {
+            if !pem.trim().is_empty() {
+                let cert = tonic::transport::Certificate::from_pem(pem.as_bytes());
+                tls = tls.ca_certificate(cert);
+            }
+        }
         ep = ep
             .tls_config(tls)
             .map_err(|e| AppError::Other(format!("TLS 配置失败：{e}")))?;
