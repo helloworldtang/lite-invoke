@@ -107,7 +107,7 @@ footer .wrap{display:flex;justify-content:space-between}
 
 <div class="notes"><div class="wrap">
 · 安装包同步发布于 <a href="https://github.com/helloworldtang/lite-invoke/releases" target="_blank" rel="noopener">GitHub Releases</a>（国际网络）<br>
-· macOS 首次打开：右键 → 打开（应用未签名，绕过 Gatekeeper 提示）<br>
+· macOS 首次打开：把 LiteInvoke.app 拖入「应用程序」后，终端执行 <b>xattr -cr /Applications/LiteInvoke.app</b>（应用未签名，macOS 15 会提示「已损坏」，清一次隔离属性即可）<br>
 · Windows 安装包会有 SmartScreen 提示，选择「仍要运行」<br>
 · 数据仅存本机，不上传任何内容；云同步为可选功能，默认关闭<br>
 · 证书由 Let's Encrypt 签发，全站 HTTPS
