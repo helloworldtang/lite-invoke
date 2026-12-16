@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # LiteInvoke Sync 日常发版：zigbuild → 管道直传 .new → 原子 mv → 重启自检
-# 用法：在 lite-invoke-server 目录执行 SSHPASS=<密码> LITEINVOKE_ECS=root@<地址> bash deploy/release.sh
+# 用法：仓根执行 bash lite-invoke-server/deploy/release.sh（或 cd lite-invoke-server && bash deploy/release.sh）
+#       SSHPASS / LITEINVOKE_ECS 可由 deploy/.env.local 提供，或命令行直接 export
 # 说明：①本机 OpenSSH mux 复用报 "hostname contains invalid characters"（直连正常），
 #        故不复用 ControlMaster、每条命令直连；
 #      ②运行中的二进制不能原地覆写（ETXTBSY），先传 .new 再原子 mv。
 set -e
-cd "$(dirname "$0")/.."
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$SCRIPT_DIR/.."
 
 # 环境变量来源：deploy/.env.local（*.local 已 gitignore 不入库），或命令行直接 export
-ENV_FILE="$(dirname "$0")/.env.local"
+# 路径必须锚定脚本自身位置：上面已 cd 到仓内，再按相对 $0 找会在仓根调用时落空
+ENV_FILE="$SCRIPT_DIR/.env.local"
 if [ -f "$ENV_FILE" ]; then set -a; . "$ENV_FILE"; set +a; fi
 
 ECS="${LITEINVOKE_ECS:?请设置 LITEINVOKE_ECS（deploy/.env.local 或环境变量）}"

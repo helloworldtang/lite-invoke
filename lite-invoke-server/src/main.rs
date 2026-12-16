@@ -237,36 +237,67 @@ async fn download_page() -> axum::response::Response {
     resp
 }
 
-async fn serve_dl(
-    State(state): State<SharedState>,
-    Path(file): Path<String>,
-) -> Result<axum::response::Response, StatusCode> {
-    use tokio_util::io::ReaderStream;
-    let name = filepath_base(&file);
-    if name.is_empty() {
-        return Err(StatusCode::NOT_FOUND);
-    }
-    let path = format!("{}/dl/{}", state.data_dir, name);
-    let meta = tokio::fs::metadata(&path).await.map_err(|_| StatusCode::NOT_FOUND)?;
-    let f = tokio::fs::File::open(&path).await.map_err(|_| StatusCode::NOT_FOUND)?;
-    let mime = match path.rsplit('.').next().unwrap_or("") {
+/// 安装包文件名白名单：仅 ASCII 字母数字与 `._-`，且不以 `.` 开头。
+/// 文件名会拼进本地路径与 Content-Disposition，白名单一并挡掉控制字符、隐藏文件与目录名。
+fn is_safe_dl_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('.')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+fn dl_mime(name: &str) -> &'static str {
+    match name.rsplit('.').next().unwrap_or("") {
         "dmg" => "application/x-apple-diskimage",
+        // exe/msi 保持 octet-stream：企业网关对 x-msdownload 更敏感
         "exe" | "msi" => "application/octet-stream",
         "gz" => "application/gzip",
         "deb" => "application/vnd.debian.binary-package",
         "txt" | "html" => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
-    };
-    let mut hm = axum::http::HeaderMap::new();
-    hm.insert("Content-Type", mime.parse().unwrap());
-    hm.insert("Content-Length", meta.len().to_string().parse().unwrap());
-    hm.insert(
-        "Content-Disposition",
-        format!("attachment; filename=\"{name}\"").parse().unwrap(),
-    );
-    // 流式发送：64KB 分块，不再整包读进内存（安装包 20MB × 并发下载线性放大）
+    }
+}
+
+/// 安装包直出。tower-http ServeFile 原生处理 Range/If-Range：浏览器下载中断后点「继续」
+/// 带 Range 重连拿到 206 续传，越界给 416。此前整包 200 直出，中断只能从零重来。
+/// 文件名由 Content-Disposition 给定（对象存储裸 attachment 曾让浏览器编 UUID 名）。
+async fn serve_dl(
+    State(state): State<SharedState>,
+    Path(file): Path<String>,
+    req: axum::extract::Request,
+) -> axum::response::Response {
+    use axum::http::header::{ACCEPT_RANGES, CONTENT_DISPOSITION, CONTENT_TYPE};
+    use axum::http::HeaderValue;
     use axum::response::IntoResponse;
-    Ok((hm, axum::body::Body::from_stream(ReaderStream::with_capacity(f, 64 * 1024))).into_response())
+    use tower::ServiceExt;
+    use tower_http::services::ServeFile;
+
+    let name = filepath_base(&file);
+    let not_found = || StatusCode::NOT_FOUND.into_response();
+    if !is_safe_dl_name(&name) {
+        return not_found();
+    }
+    let path = format!("{}/dl/{}", state.data_dir, name);
+    // ServeFile 的 Error = Infallible：文件不存在/不可读以 404 响应返回，不走 Result::Err
+    let mut resp = ServeFile::new(path)
+        .oneshot(req)
+        .await
+        .expect("ServeFile 错误类型为 Infallible")
+        .map(axum::body::Body::new);
+    if resp.status() == StatusCode::NOT_FOUND {
+        return not_found();
+    }
+    let headers = resp.headers_mut();
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static(dl_mime(&name)));
+    headers.insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    headers.insert(
+        CONTENT_DISPOSITION,
+        format!("attachment; filename=\"{name}\"")
+            .parse()
+            .expect("白名单文件名必可作 header 值"),
+    );
+    resp
 }
 
 async fn v1_config() -> axum::Json<serde_json::Value> {
@@ -372,11 +403,8 @@ async fn delete_collection(
     Ok(axum::Json(json!({ "ok": 1 })))
 }
 
-#[tokio::main]
-async fn main() {
-    let data_dir = std::env::var("DATA_DIR").unwrap_or_else(|_| DATA_DIR_DEFAULT.to_string());
-    std::fs::create_dir_all(format!("{}/dl", data_dir)).expect("创建数据目录失败");
-    let db = Connection::open(format!("{}/sync.db", data_dir)).expect("打开数据库失败");
+fn open_db(path: &str) -> Connection {
+    let db = Connection::open(path).expect("打开数据库失败");
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS collections (
             sub TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL,
@@ -384,13 +412,11 @@ async fn main() {
             PRIMARY KEY (sub, id));",
     )
     .expect("建表失败");
+    db
+}
 
-    let state = Arc::new(AppState {
-        db: Mutex::new(db),
-        data_dir,
-    });
-
-    let app = Router::new()
+fn build_router(state: SharedState) -> Router {
+    Router::new()
         .route("/", get(landing_page))
         .route("/favicon.svg", get(favicon))
         .route("/og.png", get(og_image))
@@ -406,10 +432,130 @@ async fn main() {
                 .get(get_collection)
                 .delete(delete_collection),
         )
-        .with_state(state);
+        .with_state(state)
+}
+
+#[tokio::main]
+async fn main() {
+    let data_dir = std::env::var("DATA_DIR").unwrap_or_else(|_| DATA_DIR_DEFAULT.to_string());
+    std::fs::create_dir_all(format!("{}/dl", data_dir)).expect("创建数据目录失败");
+    let db = open_db(&format!("{}/sync.db", data_dir));
+
+    let state = Arc::new(AppState {
+        db: Mutex::new(db),
+        data_dir,
+    });
+
+    let app = build_router(state);
 
     let addr = std::env::var("LISTEN_ADDR").unwrap_or_else(|_| "127.0.0.1:8400".into());
     let listener = tokio::net::TcpListener::bind(&addr).await.expect("绑定端口失败");
     println!("liteinvoke-sync-rs listening on {}", addr);
     axum::serve(listener, app).await.unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::{header, Request};
+    use axum::response::Response;
+    use std::path::{Path, PathBuf};
+    use tower::ServiceExt;
+
+    const PKG: &str = "LiteInvoke_0.0.0_x64-setup.exe";
+
+    /// 临时数据目录 + 1024 字节确定性测试包（0..=255 循环四轮）
+    fn temp_dl_dir(tag: &str) -> (PathBuf, Vec<u8>) {
+        let dir =
+            std::env::temp_dir().join(format!("liteinvoke-dl-test-{}-{tag}", std::process::id()));
+        let dl = dir.join("dl");
+        std::fs::create_dir_all(&dl).unwrap();
+        let body: Vec<u8> = (0..=255u8).cycle().take(1024).collect();
+        std::fs::write(dl.join(PKG), &body).unwrap();
+        std::fs::write(dl.join(".hidden"), b"secret").unwrap();
+        (dir, body)
+    }
+
+    fn app(dir: &Path) -> Router {
+        let conn = open_db(&dir.join("sync.db").to_string_lossy());
+        build_router(Arc::new(AppState {
+            db: Mutex::new(conn),
+            data_dir: dir.to_string_lossy().into_owned(),
+        }))
+    }
+
+    async fn get(app: Router, uri: &str, range: Option<&str>) -> Response {
+        let mut b = Request::builder().uri(uri);
+        if let Some(r) = range {
+            b = b.header(header::RANGE, r);
+        }
+        app.oneshot(b.body(Body::empty()).unwrap()).await.unwrap()
+    }
+
+    async fn body_bytes(resp: Response) -> Vec<u8> {
+        axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec()
+    }
+
+    #[tokio::test]
+    async fn full_download_advertises_ranges_and_filename() {
+        let (dir, body) = temp_dl_dir("full");
+        let resp = get(app(&dir), &format!("/dl/{PKG}"), None).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let h = resp.headers();
+        assert_eq!(h[header::CONTENT_TYPE], "application/octet-stream");
+        assert_eq!(
+            h[header::CONTENT_DISPOSITION],
+            format!("attachment; filename=\"{PKG}\"")
+        );
+        assert_eq!(h[header::ACCEPT_RANGES], "bytes");
+        assert_eq!(h[header::CONTENT_LENGTH], "1024");
+        assert_eq!(body_bytes(resp).await, body);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn range_request_resumes_from_offset() {
+        let (dir, body) = temp_dl_dir("resume");
+        // 浏览器「继续」：从第 600 字节续传到末尾
+        let resp = get(app(&dir), &format!("/dl/{PKG}"), Some("bytes=600-")).await;
+        assert_eq!(resp.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(resp.headers()[header::CONTENT_RANGE], "bytes 600-1023/1024");
+        assert_eq!(resp.headers()[header::CONTENT_LENGTH], "424");
+        assert_eq!(body_bytes(resp).await, body[600..]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn bounded_and_unsatisfiable_ranges() {
+        let (dir, body) = temp_dl_dir("bounded");
+        let app = app(&dir);
+        let resp = get(app.clone(), &format!("/dl/{PKG}"), Some("bytes=100-199")).await;
+        assert_eq!(resp.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(body_bytes(resp).await, body[100..200]);
+
+        let resp = get(app, &format!("/dl/{PKG}"), Some("bytes=5000-6000")).await;
+        assert_eq!(resp.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(resp.headers()[header::CONTENT_RANGE], "bytes */1024");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn missing_hidden_and_traversal_names_are_404() {
+        let (dir, _body) = temp_dl_dir("missing");
+        let app = app(&dir);
+        for uri in [
+            "/dl/nope.exe",
+            "/dl/.hidden",
+            "/dl/..%2Fsync.db",
+            "/dl/sync.db",
+        ] {
+            let resp = get(app.clone(), uri, None).await;
+            assert_eq!(resp.status(), StatusCode::NOT_FOUND, "{uri}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
