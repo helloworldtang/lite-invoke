@@ -64,19 +64,22 @@ tccli cos 两个坑：进度条带 `\r`，不要 `tail -1` 后 grep Succeed（�
 
 ### 3b. CLI 发 npm（CI 做，本机不登录、不过 2FA）
 
-整版发版（`v*` tag）时 release.yml 的 `publish-cli` job 会**顺带补发 CLI**：版本已在 npm 就跳过（CLI 没变 / 已单独发过），不重发不 403。CLI 单独 patch 走 **`cli-v*` tag**：
+npm 一个包**只能挂一条 trusted publisher**（官方限制），统一登记在 `cli-release.yml`：包 `liteinvoke-cli` Settings → Trusted publisher = GitHub Actions / `helloworldtang` / `lite-invoke` / `cli-release.yml`，**勾「Allow npm publish」**，Environment 留空。两条发布路径都走 `cli-v*` tag：
 
 ```bash
-cd lite-invoke-cli
-npm version patch --no-git-tag-version        # npm version 默认打的 vX.Y.Z 会与桌面端 tag 撞名，关掉自动打 tag
+# CLI 单独 patch
+cd lite-invoke-cli && npm version patch --no-git-tag-version   # 默认打的 vX.Y.Z 会与桌面端 tag 撞名，关掉自动打 tag
 cd .. && git commit -am "cli: …" && git tag -a cli-vX.Y.Z -m "cli: …" && git push origin main cli-vX.Y.Z
+
+# 整版发版：版本号四处同步后，桌面端 tag 与 CLI tag 一起推
+git push origin vX.Y.Z cli-vX.Y.Z
 ```
 
-- 认证：trusted publishing（OIDC，npm 包 Settings → Trusted publisher 登记 `helloworldtang/lite-invoke` + `release.yml`、`cli-release.yml`）或仓库 secret `NPM_TOKEN`（granular、bypass 2FA）；两者都有时 token 优先。
 - 上传前 `scripts/preflight.mjs` 自检：tag↔版本一致、bin 不带 `./`（npm 会**静默剥掉**）、files 覆盖入口、tarball 真含入口、版本未被 registry 占用。本地：`npm run preflight`。
 - 成功可见信号：GitHub Release（`--latest=false` 不抢桌面端 Latest 位，有邮件）+ Step Summary + 发布后轮询 registry（观测不闸门，超时只 warning）。
-- 改了 `cli-release.yml` / `release.yml` 的发布段 / preflight 后，Actions 页面 dispatch「CLI Release」勾 `dry_run=true` 试跑（别拿真版本试，403）。
-- 历史坑：本机 `npm publish` 在 Claude Code 的 `!`（非 TTY）里会直接 EOTP 退出且 URL 被打码；`npm login` 裸连 `/-/v1/login` 间歇 ECONNRESET——改走 CI 后这两条都不再碰。
+- 改了 `cli-release.yml` / preflight 后，Actions 页面 dispatch「CLI Release」勾 `dry_run=true` 试跑（别拿真版本试，403）。
+- 兜底：仓库 secret `NPM_TOKEN`（granular、bypass 2FA、仅本包写）存在时工作流自动改走 token；用 `gh secret set NPM_TOKEN --body "<token>"`，**别裸 `gh secret set`**——Claude Code 的 `!` 没有交互 stdin，会存成空值。
+- 历史坑：`actions/setup-node@v4` 没传 token 时会导出占位 `NODE_AUTH_TOKEN=XXXXX-…`，npm 拿它当 bearer 发出去，OIDC 发布必 404——发布流一律 `setup-node@v7`（只在显式提供时导出）。
 
 ### 3c. main 分支 CI
 

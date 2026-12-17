@@ -1,4 +1,6 @@
 # 发版工作流：打 tag（v*）触发，三平台并行构建 Tauri 安装包并发布 GitHub Release
+# CLI 发 npm 不在这里做：npm 一个包只能挂一条 trusted publisher，统一登记在 cli-release.yml——整版发版时
+# 连同 cli-v<同版本> tag 一起推（CLAUDE.md 3b），CLI 由那边发。
 # 产物：macOS dmg（Apple Silicon + Intel）/ Windows msi+exe / Linux deb+AppImage
 name: Release
 
@@ -72,65 +74,3 @@ jobs:
           includeUpdaterJson: true
           args: ${{ matrix.args }}
 
-  # 整版发版顺带补发 CLI：版本号四处同步，所以 v* tag 隐含的版本就是 CLI 版本；
-  # 该版本已在 npm（CLI 没变、或已用 cli-v* 单独发过）则跳过——不重发、不 403。
-  # 排在四路构建之后，不与 tauri-action 写 Release 抢；CLI 发布状态不影响桌面端 Release。
-  publish-cli:
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      id-token: write # npm provenance / trusted publishing
-    defaults:
-      run:
-        working-directory: lite-invoke-cli
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-          registry-url: 'https://registry.npmjs.org'
-          cache: npm
-          cache-dependency-path: lite-invoke-cli/package-lock.json
-      - run: npm install -g npm@latest
-      - run: npm ci
-      - run: npm run build
-      - name: 版本已在 npm 则跳过
-        id: gate
-        run: |
-          V=$(npm pkg get version | tr -d '"')
-          code=$(curl -s -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/liteinvoke-cli/$V?t=$RANDOM$RANDOM")
-          if [ "$code" = "200" ]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "liteinvoke-cli@$V 已在 registry，跳过发布"
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-            echo "liteinvoke-cli@$V 未上 npm，准备发布"
-          fi
-      - name: 发布前置自检
-        if: steps.gate.outputs.skip != 'true'
-        run: node scripts/preflight.mjs --tag-prefix=v
-        env:
-          GITHUB_REF_NAME: ${{ github.ref_name }}
-          GITHUB_REF_TYPE: ${{ github.ref_type }}
-      - name: 认证方式探测（有 NPM_TOKEN secret 走 token，否则 trusted publishing）
-        if: steps.gate.outputs.skip != 'true'
-        run: echo "HAS_NPM_TOKEN=${{ secrets.NPM_TOKEN != '' && '1' || '0' }}" >> "$GITHUB_ENV"
-      - name: 发布到 npm（NPM_TOKEN）
-        if: steps.gate.outputs.skip != 'true' && env.HAS_NPM_TOKEN == '1'
-        run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-      - name: 发布到 npm（trusted publishing / OIDC）
-        if: steps.gate.outputs.skip != 'true' && env.HAS_NPM_TOKEN != '1'
-        run: npm publish --provenance --access public
-      - name: 结果写进 Summary
-        if: always()
-        run: |
-          V=$(npm pkg get version | tr -d '"')
-          {
-            echo "### CLI 随整版发布：\`liteinvoke-cli@$V\`"
-            echo ""
-            echo "跳过发布：${{ steps.gate.outputs.skip || 'false' }}（已上 npm 即跳过）"
-            echo "registry 当前版本：\`$(npm view liteinvoke-cli version 2>/dev/null || echo '查询失败')\`"
-          } >> "$GITHUB_STEP_SUMMARY"

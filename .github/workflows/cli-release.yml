@@ -1,13 +1,14 @@
 # CLI 发 npm：推 cli-v* tag → 自动构建 + 发布 liteinvoke-cli，本机不登录、不过 2FA。
-# 桌面端的 v* tag 走 release.yml（整版时那里也会补发 CLI：版本未上 npm 才发）。
+# npm 一个包只能挂一条 trusted publisher，统一登记在本文件：桌面端 v* tag 走 release.yml，
+# 整版发版时连同 cli-v<同版本> tag 一起推，CLI 由这里发。
 #
 # 用法（CLI 单独 patch）：
 #   cd lite-invoke-cli && npm version patch --no-git-tag-version
 #   git commit -am "cli: …" && git tag -a cli-vX.Y.Z -m "…" && git push origin main cli-vX.Y.Z
 #   （npm version 默认打的是 vX.Y.Z，与桌面端 tag 撞名，所以关掉自动打 tag、手动打 cli-v 前缀）
 #
-# 认证：优先 trusted publishing（OIDC：npm 包 Settings → Trusted publisher 登记 helloworldtang/lite-invoke
-#   + 本文件名 cli-release.yml）；或仓库 secret NPM_TOKEN（granular、bypass 2FA、仅本包写权限）——两者都有时 token 优先。
+# 认证：trusted publishing（OIDC：npm 包 Settings → Trusted publisher 登记 helloworldtang/lite-invoke
+#   + 本文件名 cli-release.yml，勾 Allow npm publish）；兜底仓库 secret NPM_TOKEN（granular、bypass 2FA、仅本包写）——有则 token 优先。
 # 安全试跑：Actions 页面 dispatch 本工作流并勾 dry_run —— 只跑自检与构建，不发布。
 # 成功可见信号三重：① 自动建 GitHub Release（--latest=false，不抢桌面端 Latest 位）② Step Summary
 #   ③ 发布后轮询 registry 确认版本真的可见（观测不闸门：超时只 warning，别把传播延迟的成功打成失败）。
