@@ -53,8 +53,10 @@ nav .wrap{display:flex;align-items:center;gap:28px;padding:18px 0}
 .plat .btn.tiny{padding:7px 16px;font-size:12px}
 section.blk{max-width:760px;margin:0 auto 40px}
 section.blk h2{font-size:17px;font-weight:800;margin-bottom:12px;display:flex;align-items:center;gap:8px}
-.soon{background:#45475a;color:#cdd6f4;font-size:10px;padding:2px 8px;border-radius:9999px;font-weight:500}
-.code{background:#1e1e2e;color:#cdd6f4;border-radius:8px;padding:14px 18px;font-family:'IBM Plex Mono',SFMono-Regular,Menlo,monospace;font-size:12.5px;display:flex;align-items:center;gap:12px}
+.soon,.live{font-size:10px;padding:2px 8px;border-radius:9999px;font-weight:500}
+.soon{background:#45475a;color:#cdd6f4}
+.live{background:#1e1e2e;color:#a6e3a1}
+.code{background:#1e1e2e;color:#cdd6f4;border-radius:8px;padding:14px 18px;font-family:'IBM Plex Mono',SFMono-Regular,Menlo,monospace;font-size:12.5px;display:flex;align-items:center;gap:12px;overflow-x:auto}
 .code .prompt{color:#a6e3a1}
 .code .copy{margin-left:auto;color:#6c7086;background:none;border:none;cursor:pointer;font-size:12px}
 .code .copy:hover{color:#cdd6f4}
@@ -73,24 +75,24 @@ footer .wrap{display:flex;justify-content:space-between}
 
 <div class="head">
   <h1>下载 LiteInvoke</h1>
-  <p>v0.2.3 抢先体验 · 免费使用 · 数据存本机</p>
+  <p>v0.2.4 抢先体验 · 免费使用 · 数据存本机</p>
 </div>
 
 <div class="plats">
   <div class="plat">
     <div class="ic">🍎</div>
     <div class="info"><b>macOS</b><small>.dmg 安装包 · 双架构</small></div>
-    <div class="btns"><a class="btn" href="/dl/LiteInvoke_0.2.3_aarch64.dmg">Apple Silicon</a><a class="btn" href="/dl/LiteInvoke_0.2.3_x64.dmg">Intel</a></div>
+    <div class="btns"><a class="btn" href="/dl/LiteInvoke_0.2.4_aarch64.dmg">Apple Silicon</a><a class="btn" href="/dl/LiteInvoke_0.2.4_x64.dmg">Intel</a></div>
   </div>
   <div class="plat">
     <div class="ic">🪟</div>
     <div class="info"><b>Windows</b><small>x64 · MSI / EXE 任选其一</small></div>
-    <div class="btns"><a class="btn" href="/dl/LiteInvoke_0.2.3_x64_en-US.msi">MSI</a><a class="btn" href="/dl/LiteInvoke_0.2.3_x64-setup.exe">EXE</a></div>
+    <div class="btns"><a class="btn" href="/dl/LiteInvoke_0.2.4_x64_en-US.msi">MSI</a><a class="btn" href="/dl/LiteInvoke_0.2.4_x64-setup.exe">EXE</a></div>
   </div>
   <div class="plat">
     <div class="ic">🐧</div>
     <div class="info"><b>Linux</b><small>x64 · deb / AppImage（rpm 见 GitHub Releases）</small></div>
-    <div class="btns"><a class="btn" href="/dl/LiteInvoke_0.2.3_amd64.deb">deb</a><a class="btn" href="/dl/LiteInvoke_0.2.3_amd64.AppImage">AppImage</a></div>
+    <div class="btns"><a class="btn" href="/dl/LiteInvoke_0.2.4_amd64.deb">deb</a><a class="btn" href="/dl/LiteInvoke_0.2.4_amd64.AppImage">AppImage</a></div>
   </div>
 </div>
 
@@ -101,8 +103,10 @@ footer .wrap{display:flex;justify-content:space-between}
 </section>
 
 <section class="blk" id="plugins">
-  <h2>LiteInvoke Plugins <span class="soon">即将推出</span></h2>
-  <p>为编码代理准备的 LiteInvoke 插件：加载集合、测试与 API 最佳实践。首批支持 Claude，后续扩展更多代理。</p>
+  <h2>LiteInvoke Plugins <span class="live">Claude Code 可用</span></h2>
+  <p>把 LiteInvoke 集合的接口定义加载进编码代理，写 API 代码时直接引用真实接口（方法 / URL / 参数 / 请求体）。Claude Code 两步安装：</p>
+  <div class="code" style="margin-top:10px"><span class="prompt">$</span> claude plugin marketplace add helloworldtang/lite-invoke <button class="copy" onclick="navigator.clipboard.writeText('claude plugin marketplace add helloworldtang/lite-invoke')">复制</button></div>
+  <div class="code" style="margin-top:8px"><span class="prompt">$</span> claude plugin install liteinvoke@lite-invoke <button class="copy" onclick="navigator.clipboard.writeText('claude plugin install liteinvoke@lite-invoke')">复制</button></div>
 </section>
 
 <div class="notes"><div class="wrap">
