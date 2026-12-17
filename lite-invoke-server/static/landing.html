@@ -29,7 +29,6 @@
     "url": "https://liteinvoke.ai-as.cc/",
     "downloadUrl": "https://liteinvoke.ai-as.cc/download",
     "description": "轻量、本地优先的 API 调度工具：HTTP / SSE / gRPC 一元调用，登录凭证按范围自动注入，数据存本机 SQLite，凭证 AES-GCM 加密。",
-    "softwareVersion": "0.1.0",
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "CNY" },
     "featureList": "凭证自动注入,HTTP/SSE/gRPC 调用,Postman Collection 导入导出,响应瀑布分析,本地 SQLite 存储,云同步（可选）",
     "license": "https://opensource.org/licenses/MIT"
@@ -242,7 +241,21 @@ footer a:hover{color:var(--orange)}
       render();
     }).catch(function () {});
   }
-  fetch('/v1/latest').then(function (r) { return r.json(); }).then(function (j) { latest = j; render(); }).catch(function () {});
+  function fillLdVersion(v) {
+    // JSON-LD 的 softwareVersion 不再手写（曾漂移到 0.1.0），拿到清单后回填
+    for (var sc of document.querySelectorAll('script[type="application/ld+json"]')) {
+      try {
+        var data = JSON.parse(sc.textContent);
+        var list = Array.isArray(data) ? data : [data];
+        var hit = false;
+        for (var node of list) {
+          if (node && node['@type'] === 'SoftwareApplication') { node.softwareVersion = v; hit = true; }
+        }
+        if (hit) sc.textContent = JSON.stringify(data, null, 2);
+      } catch (e) { /* 非法 JSON-LD 不碰 */ }
+    }
+  }
+  fetch('/v1/latest').then(function (r) { return r.json(); }).then(function (j) { latest = j; render(); if (j && j.version) fillLdVersion(j.version); }).catch(function () {});
 })();
 </script>
 </body></html>
