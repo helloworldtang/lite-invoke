@@ -29,6 +29,8 @@ gh run watch <run-id> --exit-status
 gh release view vX.Y.Z   # 应含：dmg×2 / msi / exe / deb / AppImage / rpm
 ```
 
+个别 job 红先看日志：并行 job 同时写同一 Release 会撞 `get-a-release-asset Not Found`（资产其实已传上），或撞 GitHub 下载 504——都与代码无关。等整轮结束后用 job 级 rerun **逐个**重跑（run 进行中 rerun 会 403）：`gh api -X POST repos/helloworldtang/lite-invoke/actions/jobs/<job-id>/rerun`。重跑会重建二进制并重签 latest.json，**分发（COS / 盒子 / update.json）必须在四路全终态之后做**，否则副本与签名错配。
+
 ### 3. 安装包同步到 COS（国内主链路）
 
 GitHub Release 国内无 VPN 大概率下载失败——**COS 才是用户下载主链路，GitHub 是第二分发点**。
