@@ -19,7 +19,7 @@
 //   node preflight.mjs --tag-prefix=cli-v        # tag 前缀（本仓默认 'cli-v'）：
 //                                                桌面端的 'v*' 已被 Tauri Release 占用，CLI 单独发版走 'cli-v*'
 //
-// 环境变量 GITHUB_REF_NAME / GITHUB_EVENT_NAME 由 CI 提供；本地不设则跳过 tag 断言。
+// 环境变量 GITHUB_REF_NAME / GITHUB_REF_TYPE 由 CI 提供；本地不设则跳过 tag 断言。
 
 import { readFileSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -42,7 +42,7 @@ const skipRegistry = args.includes('--skip-registry');
 const allowPublished = args.includes('--allow-published');
 const tagPrefix = arg('--tag-prefix', 'cli-v');
 const ref = process.env.GITHUB_REF_NAME ?? '';
-const eventName = process.env.GITHUB_EVENT_NAME ?? '';
+const refType = process.env.GITHUB_REF_TYPE ?? ''; // branch | tag
 
 const pkg = JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8'));
 const problems = [];
@@ -57,10 +57,11 @@ if (ref.startsWith(tagPrefix)) {
   } else {
     notes.push(`tag 与 package.json 版本一致：${pkg.version}`);
   }
-} else if (eventName === 'push' && ref) {
-  problems.push(`push 事件触发但 ref='${ref}' 不以 '${tagPrefix}' 开头——workflow 的 tag 过滤器和这里的前缀对不上`);
+} else if (refType === 'tag') {
+  // 只在「确实是 tag」时报错：分支 push（质量门 CI）与 dispatch 跑本脚本属正常，不能误判成过滤器失配
+  problems.push(`tag '${ref}' 不以 '${tagPrefix}' 开头——workflow 的 tag 过滤器和这里的前缀对不上`);
 } else {
-  notes.push(`ref='${ref || '-'}' 不是 ${tagPrefix}* tag——跳过版本一致性断言（dispatch / 本地运行属正常）`);
+  notes.push(`ref='${ref || '-'}' 不是 ${tagPrefix}* tag——跳过版本一致性断言（分支 push / dispatch / 本地运行属正常）`);
 }
 
 // 2. bin 字段有效性
