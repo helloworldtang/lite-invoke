@@ -4,6 +4,7 @@ import { computed, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { getVersion } from '@tauri-apps/api/app'
 import { check, type Update } from '@tauri-apps/plugin-updater'
+import { describeUpdaterError } from '../lib/updaterError'
 import { relaunch } from '@tauri-apps/plugin-process'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { uiDialog, uiMessage } from '../composables/ui'
@@ -51,7 +52,9 @@ async function checkUpdate() {
     appVersion.value = 'dev'
   }
   try {
-    const u = await check()
+    const u = await check().catch((e: unknown) => {
+      throw new Error(describeUpdaterError(e))
+    })
     if (u) {
       pendingUpdate = u
       updateVersion.value = u.version
@@ -79,8 +82,9 @@ async function installUpdate() {
     await new Promise(r => setTimeout(r, 800))
     await relaunch()
   } catch (e) {
-    message.error(`更新安装失败：${String(e)}`)
-    updateState.value = 'error'
+    // 安装失败不等于检查失败：保留「可升级」状态让用户能重试；提示要能照着做（安全软件/手动安装）
+    message.error(`更新安装失败：${describeUpdaterError(e)}`, { duration: 12000 })
+    updateState.value = 'available'
   } finally {
     updateBusy.value = false
   }

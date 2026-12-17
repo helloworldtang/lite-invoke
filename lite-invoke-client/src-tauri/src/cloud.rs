@@ -104,6 +104,7 @@ pub async fn cloud_login(
     let session = json!({
         "access": access, "refresh": refresh, "sub": sub,
         "username": uname, "obtained_at": now_ms(), "auth_base": base,
+        "client_id": client_id,
     });
     let cipher =
         crypto::encrypt(key.inner(), &session.to_string()).map_err(AppError::Other)?;
@@ -128,6 +129,8 @@ struct StoredSession {
     username: String,
     obtained_at: i64,
     auth_base: String,
+    /// 刷新令牌时要带；老会话没有该字段时用默认 client
+    client_id: String,
 }
 
 fn read_session(conn: &Connection, key: &crypto::MasterKey) -> Option<StoredSession> {
@@ -230,6 +233,7 @@ pub async fn cloud_device_poll(
     let session = json!({
         "access": access, "refresh": refresh, "sub": sub,
         "username": uname, "obtained_at": now_ms(), "auth_base": base,
+        "client_id": client_id,
     });
     let cipher = crypto::encrypt(key.inner(), &session.to_string()).map_err(AppError::Other)?;
     {
@@ -246,19 +250,19 @@ pub async fn cloud_logout(
     db: State<'_, Db>,
     key: State<'_, crypto::MasterKey>,
 ) -> CmdResult<()> {
-    let (auth_base, refresh) = {
+    let (auth_base, refresh, client_id) = {
         let conn = db.0.lock().unwrap();
         let s = read_session(&conn, key.inner());
         match s {
-            Some(s) => (s.auth_base, s.refresh),
-            None => (String::new(), String::new()),
+            Some(s) => (s.auth_base, s.refresh, s.client_id),
+            None => (String::new(), String::new(), String::new()),
         }
     };
     if !refresh.is_empty() && !auth_base.is_empty() {
-        let client = reqwest::Client::new();
-        let _ = client
+        let client_id = if client_id.is_empty() { DEFAULT_CLIENT_ID } else { client_id.as_str() };
+        let _ = sync_client()
             .post(format!("{auth_base}/oauth/revoke"))
-            .form(&[("token", refresh.as_str()), ("client_id", "client_d87eba22")])
+            .form(&[("token", refresh.as_str()), ("client_id", client_id)])
             .send()
             .await;
     }
@@ -272,19 +276,137 @@ pub async fn cloud_logout(
 
 /* ---------- 集合同步（E 阶段闭环） ---------- */
 
-fn session_token(db: &State<Db>, key: &crate::crypto::MasterKey) -> Result<(String, String), String> {
+const DEFAULT_CLIENT_ID: &str = "client_d87eba22";
+
+/// 同步请求用的会话视图：sync_base 来自设置，其余来自加密会话
+struct SyncSession {
+    access: String,
+    refresh: String,
+    auth_base: String,
+    sync_base: String,
+    client_id: String,
+}
+
+fn load_session(db: &State<Db>, key: &crate::crypto::MasterKey) -> Result<SyncSession, String> {
     let conn = db.0.lock().unwrap();
-    let cipher = settings_get_inner(&conn, "cloud.session.cipher");
+    let stored = read_session(&conn, key);
     let sync_base = settings_get_inner(&conn, "cloud.sync_base")
         .unwrap_or_else(|| "https://liteinvoke.ai-as.cc".into());
     drop(conn);
-    let Some(cipher) = cipher else {
+    let Some(stored) = stored else {
         return Err("请先在设置中登录".into());
     };
-    let raw = crypto::decrypt(key, &cipher).ok_or("会话解密失败，请重新登录")?;
-    let v: serde_json::Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-    let access = v.get("access").and_then(|t| t.as_str()).unwrap_or("").to_string();
-    Ok((access, sync_base.trim_end_matches('/').to_string()))
+    Ok(SyncSession {
+        access: stored.access,
+        refresh: stored.refresh,
+        auth_base: stored.auth_base.trim_end_matches('/').to_string(),
+        sync_base: sync_base.trim_end_matches('/').to_string(),
+        client_id: if stored.client_id.is_empty() {
+            DEFAULT_CLIENT_ID.to_string()
+        } else {
+            stored.client_id
+        },
+    })
+}
+
+/// 换到新票后回写会话（只动 access/refresh/obtained_at，其余字段原样）
+fn save_tokens(db: &State<Db>, key: &crate::crypto::MasterKey, access: &str, refresh: &str) -> Result<(), String> {
+    let conn = db.0.lock().unwrap();
+    let mut stored = read_session(&conn, key).ok_or("会话解密失败，请重新登录")?;
+    stored.access = access.to_string();
+    stored.refresh = refresh.to_string();
+    stored.obtained_at = now_ms();
+    let plain = serde_json::to_string(&stored).map_err(|e| e.to_string())?;
+    let cipher = crypto::encrypt(key, &plain).map_err(|e| e.to_string())?;
+    settings_set_inner(&conn, SETTING_SESSION, &cipher);
+    Ok(())
+}
+
+/// 自有服务端按 ua 分桶（版本随 CARGO_PKG_VERSION），同步请求一律带 UA
+fn sync_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .user_agent(format!("liteinvoke/{}", env!("CARGO_PKG_VERSION")))
+        .build()
+        .expect("reqwest client")
+}
+
+/// 401 的统一文案：把服务端拒签原因带出来（以前一律「登录已过期」，真因被吞）
+fn unauthorized_msg(reason: &str) -> String {
+    let r = reason.trim();
+    if r.is_empty() {
+        "登录已失效，请重新登录".into()
+    } else if r.contains("过期") {
+        format!("登录已过期（{r}），请重新登录")
+    } else {
+        format!("登录未被同步服务接受（{r}），请重新登录；仍失败请检查设置里的认证服务地址")
+    }
+}
+
+async fn refresh_access(sess: &SyncSession) -> Result<(String, String), String> {
+    let resp = sync_client()
+        .post(format!("{}/oauth/token", sess.auth_base))
+        .form(&[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", sess.refresh.as_str()),
+            ("client_id", sess.client_id.as_str()),
+        ])
+        .send()
+        .await
+        .map_err(|e| format!("刷新令牌请求失败：{e}"))?;
+    let v: serde_json::Value = resp.json().await.map_err(|e| format!("解析失败：{e}"))?;
+    let access = v
+        .get("access_token")
+        .and_then(|t| t.as_str())
+        .ok_or_else(|| {
+            format!(
+                "刷新失败：{}",
+                v.get("error_description").and_then(|d| d.as_str()).unwrap_or("未知错误")
+            )
+        })?
+        .to_string();
+    // 轮换型 refresh：服务端给了新的就换上，没有就沿用
+    let refresh = v
+        .get("refresh_token")
+        .and_then(|t| t.as_str())
+        .unwrap_or(&sess.refresh)
+        .to_string();
+    Ok((access, refresh))
+}
+
+/// 同步服务请求：401 时先用 refresh 换新票重试一次，仍 401 把服务端原因带回
+async fn sync_request(
+    db: &State<'_, Db>,
+    key: &State<'_, crate::crypto::MasterKey>,
+    method: reqwest::Method,
+    url: String,
+    body: Option<String>,
+) -> Result<reqwest::Response, String> {
+    let sess = load_session(db, key)?;
+    let client = sync_client();
+    let send = |token: &str| {
+        let mut rb = client.request(method.clone(), &url).bearer_auth(token);
+        if let Some(b) = body.as_deref() {
+            rb = rb.header("Content-Type", "application/json").body(b.to_string());
+        }
+        rb.send()
+    };
+    let shorten = |t: String| t.chars().take(120).collect::<String>();
+    let resp = send(&sess.access).await.map_err(|e| format!("请求失败：{e}"))?;
+    if resp.status().as_u16() != 401 {
+        return Ok(resp);
+    }
+    let reason = shorten(resp.text().await.unwrap_or_default());
+    if sess.refresh.is_empty() {
+        return Err(unauthorized_msg(&reason));
+    }
+    let (access, refresh) = refresh_access(&sess).await.map_err(|e| format!("{e}；{reason}"))?;
+    save_tokens(db, key, &access, &refresh)?;
+    let resp = send(&access).await.map_err(|e| format!("请求失败：{e}"))?;
+    if resp.status().as_u16() == 401 {
+        let r = shorten(resp.text().await.unwrap_or_default());
+        return Err(unauthorized_msg(&r));
+    }
+    Ok(resp)
 }
 
 
@@ -360,26 +482,14 @@ pub async fn sync_push(
     key: State<'_, crate::crypto::MasterKey>,
     collection_id: String,
 ) -> Result<serde_json::Value, String> {
-    let (access, sync_base) = session_token(&db, &key).map_err(|e| e)?;
+    let sess = load_session(&db, &key)?;
     let payload = {
         let conn = db.0.lock().unwrap();
         build_collection_payload(&conn, &collection_id)?
     };
-
-    let client = reqwest::Client::new();
-    let url = format!("{sync_base}/v1/collections/{collection_id}");
-    let resp = client
-        .put(&url)
-        .bearer_auth(&access)
-        .header("Content-Type", "application/json")
-        .body(payload.to_string())
-        .send()
-        .await
-        .map_err(|e| format!("上传请求失败：{e}"))?;
+    let url = format!("{}/v1/collections/{collection_id}", sess.sync_base);
+    let resp = sync_request(&db, &key, reqwest::Method::PUT, url, Some(payload.to_string())).await?;
     let code = resp.status().as_u16();
-    if code == 401 {
-        return Err("登录已过期，请重新登录".into());
-    }
     if !(200..300).contains(&code) {
         let body = resp.text().await.unwrap_or_default();
         return Err(format!("上传失败（HTTP {code}）：{}", body.chars().take(200).collect::<String>()));
@@ -393,18 +503,15 @@ pub async fn sync_list(
     db: State<'_, Db>,
     key: State<'_, crate::crypto::MasterKey>,
 ) -> Result<serde_json::Value, String> {
-    let (access, sync_base) = session_token(&db, &key).map_err(|e| e)?;
-    let client = reqwest::Client::new();
-    let resp = client
-        .get(format!("{sync_base}/v1/collections"))
-        .bearer_auth(&access)
-        .send()
-        .await
-        .map_err(|e| format!("拉取列表失败：{e}"))?;
-    let code = resp.status().as_u16();
-    if code == 401 {
-        return Err("登录已过期，请重新登录".into());
-    }
+    let sess = load_session(&db, &key)?;
+    let resp = sync_request(
+        &db,
+        &key,
+        reqwest::Method::GET,
+        format!("{}/v1/collections", sess.sync_base),
+        None,
+    )
+    .await?;
     let v: serde_json::Value = resp.json().await.map_err(|e| format!("解析失败：{e}"))?;
     Ok(v)
 }
@@ -483,20 +590,33 @@ pub async fn sync_fetch(
     key: State<'_, crate::crypto::MasterKey>,
     collection_id: String,
 ) -> Result<serde_json::Value, String> {
-    let (access, sync_base) = session_token(&db, &key).map_err(|e| e)?;
-    let client = reqwest::Client::new();
-    let resp = client
-        .get(format!("{sync_base}/v1/collections/{collection_id}"))
-        .bearer_auth(&access)
-        .send()
-        .await
-        .map_err(|e| format!("拉取请求失败：{e}"))?;
+    let sess = load_session(&db, &key)?;
+    let resp = sync_request(
+        &db,
+        &key,
+        reqwest::Method::GET,
+        format!("{}/v1/collections/{collection_id}", sess.sync_base),
+        None,
+    )
+    .await?;
     let code = resp.status().as_u16();
-    if code == 401 {
-        return Err("登录已过期，请重新登录".into());
-    }
     if code == 404 {
         return Err("云端不存在该集合".into());
     }
     resp.json().await.map_err(|e| format!("解析失败：{e}"))
+}
+
+#[cfg(test)]
+mod sync_error_tests {
+    use super::unauthorized_msg;
+
+    #[test]
+    fn unauthorized_msg_keeps_server_reason_instead_of_generic_expired() {
+        assert_eq!(unauthorized_msg(""), "登录已失效，请重新登录");
+        assert!(unauthorized_msg("token 已过期，请重新登录").starts_with("登录已过期（token 已过期，请重新登录）"));
+        // 真因不是过期时不能再说「已过期」——这正是 12-17 排查卡住的原因
+        let m = unauthorized_msg("token 验签失败");
+        assert!(m.contains("token 验签失败"), "{m}");
+        assert!(!m.contains("已过期"), "{m}");
+    }
 }
