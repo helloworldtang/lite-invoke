@@ -1,6 +1,6 @@
 {
   "name": "liteinvoke-cli",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "LiteInvoke CLI — 无 GUI 运行 LiteInvoke 集合：请求顺序执行 + 结果报告（对齐 Postman CLI 概念）",
   "type": "module",
   "bin": {
@@ -12,13 +12,17 @@
     "test": "vitest run",
     "prepublishOnly": "npm run build"
   },
-  "engines": { "node": ">=18" },
+  "engines": {
+    "node": ">=18"
+  },
   "dependencies": {},
   "devDependencies": {
     "typescript": "^5.6.0",
     "vitest": "^3.0.0",
     "@types/node": "^22.0.0"
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "license": "MIT"
 }

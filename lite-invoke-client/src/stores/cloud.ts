@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { invoke } from '@tauri-apps/api/core'
 import { ref } from 'vue'
+import { useTreeStore } from './tree'
 
 export interface CloudSessionInfo {
   username: string
@@ -78,7 +79,8 @@ export const useCloudStore = defineStore('cloud', () => {
       overwrite,
     })
     if (v?.conflict) return { conflict: true }
-    await import('./tree').then(({ useTreeStore }) => useTreeStore().load())
+    // tree 已被 App/侧栏等静态引入，这里的动态 import 拆不出独立块，只会报 ineffective dynamic import
+    await useTreeStore().load()
     return { conflict: false }
   }
 

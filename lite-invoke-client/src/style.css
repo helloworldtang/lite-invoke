@@ -782,7 +782,7 @@ body {
   margin-bottom: 8px;
 }
 
-.raw-body :deep(textarea) {
+.raw-body textarea {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
   line-height: 1.6;
