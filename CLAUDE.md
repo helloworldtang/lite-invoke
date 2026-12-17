@@ -44,11 +44,16 @@ GitHub Release 国内无 VPN 大概率下载失败——**COS 才是用户下载
 export https_proxy=http://127.0.0.1:7897
 gh release download vX.Y.Z -D /tmp/liteinvoke-assets   # 经本机代理拉包
 unset https_proxy
-# 逐个上传到项目专属桶（桶级 public-read，对象放桶根）
-tccli cos upload --bucket liteinvoke-download-1255579731 \
-  --local_path /tmp/liteinvoke-assets/<文件名> --cos_key <文件名> \
-  --region ap-shanghai --profile exomind-sh
-# 自动更新清单（latest.json 的 GitHub URL 换成 COS 直链后上传）
+# 逐个上传到项目专属桶（桶级 public-read，对象放桶根）——**9 件**：
+# 7 个安装包（dmg×2 / msi / exe / deb / AppImage / rpm）+ 2 个 macOS 自动更新包（LiteInvoke_aarch64.app.tar.gz /
+# LiteInvoke_x64.app.tar.gz）。mac 更新包没有版本号，漏传就是旧对象配新签名 → 用户端「signature verification failed」
+for f in <9 个文件名>; do
+  tccli cos upload --bucket liteinvoke-download-1255579731 \
+    --local_path /tmp/liteinvoke-assets/$f --cos_key $f \
+    --region ap-shanghai --profile exomind-sh
+done
+# 自动更新清单（latest.json 的 GitHub URL 换成 COS 直链后上传），脚本末尾会把清单里每个 URL
+# 拉下来用 app 内置公钥真签真验一遍（verify_update_manifest.py），不过即 exit 1
 bash lite-invoke-client/scripts/make-update-json.sh vX.Y.Z
 # 每个安装包补 Content-Disposition 文件名（coscli 上传会写裸 attachment 无 filename，
 # 浏览器只能生成 UUID 名导致 macOS 无法打开）：
