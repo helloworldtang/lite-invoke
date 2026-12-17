@@ -74,6 +74,7 @@ nav .cta:hover{background:var(--orange-d)}
 .btn-ghost{border:1px solid #d9d9d9;color:#303030;font-size:15px;font-weight:600;padding:12px 24px;border-radius:8px;background:#fff}
 .btn-ghost:hover{border-color:#a6a6a6}
 .hero .meta{margin-top:14px;font-size:12px;color:#a6a6a6}
+.hero .meta a{color:#6b6b6b;text-decoration:underline;text-decoration-color:#d9d9d9}
 /* mock terminal */
 .mock{max-width:760px;margin:44px auto 0;background:#1e1e2e;border-radius:12px;text-align:left;box-shadow:0 16px 40px rgba(0,0,0,.18);overflow:hidden}
 .mock .bar{display:flex;gap:6px;padding:10px 14px;background:#181825}
@@ -134,10 +135,10 @@ footer a:hover{color:var(--orange)}
   <h1>LiteInvoke <em>=</em> API 调试 · 凭证注入 · 团队同步</h1>
   <p class="sub">轻量、本地优先的 API 调度工具。HTTP / SSE / gRPC 一元调用，登录凭证按范围自动注入，数据存本机——快、稳、不翻墙。</p>
   <div class="btns">
-    <a class="btn-primary" href="/download">免费下载 for macOS</a>
+    <a class="btn-primary" id="dlPrimary" href="/download">免费下载</a>
     <a class="btn-ghost" href="#features">了解功能</a>
   </div>
-  <div class="meta">v0.1.0 抢先体验 · macOS / Windows / Linux · 约 20MB</div>
+  <div class="meta" id="dlMeta">抢先体验 · macOS / Windows / Linux · <a href="/download">全部平台</a></div>
   <div class="mock"><div class="bar"><i></i><i></i><i></i></div>
 <pre><span class="c"># 登录凭证按文件夹/集合范围自动注入</span>
 <span class="k">POST</span> <span class="s">https://auth.ai-as.cc/oauth/token</span>
@@ -192,4 +193,56 @@ footer a:hover{color:var(--orange)}
   <span>© 2026 LiteInvoke</span>
   <span style="margin-left:auto">本地优先 · 数据你做主</span>
 </div></footer>
+
+<script>
+(function () {
+  // 首页下载按钮按访问者系统切换：主按钮给当前系统的安装包，其余平台留给下载页
+  // （企业微信同款思路：全部平台都列，只把「当前设备」顶到前面）。
+  // 版本号取自 /v1/latest（自动更新清单的同源代理），发版后不用再手改首页。
+  function detectOs() {
+    var ua = navigator.userAgent || '', p = navigator.platform || '';
+    if (/Android|HarmonyOS|OpenHarmony/i.test(ua)) return 'android';
+    if (/iPhone|iPad|iPod/i.test(ua)) return 'ios';
+    if (/Win/i.test(ua) || /Win/i.test(p)) return 'windows';
+    if (/Mac/i.test(ua) || /Mac/i.test(p)) return 'mac';
+    if (/Linux|X11/i.test(ua) || /Linux/i.test(p)) return 'linux';
+    return '';
+  }
+  var os = detectOs();
+  // Safari 拿不到架构信息时按 Apple 芯片给（2020 年后的 Mac 多数如此），另一种芯片留在 meta 行里
+  var arch = 'arm', latest = null;
+  var btn = document.getElementById('dlPrimary'), meta = document.getElementById('dlMeta');
+  function dl(name) { return '/dl/' + name; }
+  function render() {
+    var v = latest && latest.version, text = '免费下载', href = '/download', alt = '';
+    if (os === 'windows') {
+      text = '免费下载 for Windows';
+      if (v) href = dl('LiteInvoke_' + v + '_x64-setup.exe');
+    } else if (os === 'mac') {
+      var intel = arch === 'intel';
+      text = intel ? '免费下载 for macOS（Intel）' : '免费下载 for macOS（Apple 芯片）';
+      if (v) {
+        href = dl('LiteInvoke_' + v + (intel ? '_x64' : '_aarch64') + '.dmg');
+        alt = ' · <a href="' + dl('LiteInvoke_' + v + (intel ? '_aarch64' : '_x64') + '.dmg') + '">' + (intel ? 'Apple 芯片版' : 'Intel 芯片版') + '</a>';
+      }
+    } else if (os === 'linux') {
+      text = '免费下载 for Linux';
+    } else if (os === 'android' || os === 'ios') {
+      text = '桌面版请在电脑上打开';
+    }
+    btn.textContent = text;
+    btn.href = href;
+    meta.innerHTML = (v ? 'v' + v + ' 抢先体验' : '抢先体验') + ' · macOS / Windows / Linux' + alt + ' · <a href="/download">全部平台</a>';
+  }
+  render();
+  if (os === 'mac' && navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
+    // Chromium 能报真实架构；Safari 走默认
+    navigator.userAgentData.getHighEntropyValues(['architecture']).then(function (r) {
+      if (/x86|i[3-6]86/i.test(r.architecture || '')) arch = 'intel';
+      render();
+    }).catch(function () {});
+  }
+  fetch('/v1/latest').then(function (r) { return r.json(); }).then(function (j) { latest = j; render(); }).catch(function () {});
+})();
+</script>
 </body></html>

@@ -19,10 +19,14 @@ const CLIENT_ID: &str = "client_d87eba22";
 const AUTH_BASE: &str = "https://auth.ai-as.cc";
 const MAX_BODY: usize = 2 << 20; // 2MB
 const DATA_DIR_DEFAULT: &str = "/opt/liteinvoke/data";
+/// 自动更新清单（make-update-json.sh 每版重传），首页 CTA 的版本与安装包链接取自这里
+const UPDATE_MANIFEST: &str =
+    "https://liteinvoke-download-1255579731.cos.ap-shanghai.myqcloud.com/update.json";
 
 struct AppState {
     db: Mutex<Connection>,
     data_dir: String,
+    update_manifest: String,
 }
 
 type SharedState = Arc<AppState>;
@@ -309,6 +313,63 @@ async fn v1_config() -> axum::Json<serde_json::Value> {
     }))
 }
 
+/* ---------- 最新版本清单（首页 CTA 用） ---------- */
+
+/// 按清单地址缓存的最新版本，10 分钟刷新一次
+static LATEST: Mutex<Option<HashMap<String, (serde_json::Value, std::time::Instant)>>> =
+    Mutex::new(None);
+
+const LATEST_TTL: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// COS 桶未开 CORS，页面拿不到 update.json；这里做同源只读代理。
+/// 首页按访问者系统选安装包，版本与链接都从这里取——发版后不用再手改首页。
+async fn v1_latest(
+    State(state): State<SharedState>,
+) -> Result<axum::Json<serde_json::Value>, StatusCode> {
+    let cached = LATEST.lock().unwrap().clone();
+    if let Some(cache) = cached {
+        if let Some((v, at)) = cache.get(&state.update_manifest) {
+            if at.elapsed() < LATEST_TTL {
+                return Ok(axum::Json(v.clone()));
+            }
+        }
+    }
+    let v = fetch_latest(&state.update_manifest).await.map_err(|e| {
+        eprintln!("latest: {e}");
+        StatusCode::BAD_GATEWAY
+    })?;
+    LATEST
+        .lock()
+        .unwrap()
+        .get_or_insert_with(HashMap::new)
+        .insert(
+            state.update_manifest.clone(),
+            (v.clone(), std::time::Instant::now()),
+        );
+    Ok(axum::Json(v))
+}
+
+/// 只透出页面要用的字段：版本、发布时间、各平台下载地址（签名不上页面）
+async fn fetch_latest(manifest: &str) -> Result<serde_json::Value, String> {
+    let resp = reqwest::get(manifest)
+        .await
+        .map_err(|e| format!("拉取 update.json 失败：{e}"))?;
+    let doc: serde_json::Value = resp.json().await.map_err(|e| format!("解析失败：{e}"))?;
+    let mut platforms = serde_json::Map::new();
+    if let Some(p) = doc.get("platforms").and_then(|p| p.as_object()) {
+        for (key, entry) in p {
+            if let Some(url) = entry.get("url").and_then(|u| u.as_str()) {
+                platforms.insert(key.clone(), json!(url));
+            }
+        }
+    }
+    Ok(json!({
+        "version": doc.get("version").cloned().unwrap_or(serde_json::Value::Null),
+        "pub_date": doc.get("pub_date").cloned().unwrap_or(serde_json::Value::Null),
+        "platforms": platforms,
+    }))
+}
+
 async fn list_collections(
     State(state): State<SharedState>,
     sub: AuthSub,
@@ -425,6 +486,7 @@ fn build_router(state: SharedState) -> Router {
         .route("/download", get(download_page))
         .route("/dl/:file", get(serve_dl))
         .route("/v1/config", get(v1_config))
+        .route("/v1/latest", get(v1_latest))
         .route("/v1/collections", get(list_collections))
         .route(
             "/v1/collections/:id",
@@ -444,6 +506,7 @@ async fn main() {
     let state = Arc::new(AppState {
         db: Mutex::new(db),
         data_dir,
+        update_manifest: UPDATE_MANIFEST.to_string(),
     });
 
     let app = build_router(state);
@@ -482,7 +545,62 @@ mod tests {
         build_router(Arc::new(AppState {
             db: Mutex::new(conn),
             data_dir: dir.to_string_lossy().into_owned(),
+            update_manifest: String::new(),
         }))
+    }
+
+    /// 本地假清单服务，替代 COS：验证 /v1/latest 的代理与字段裁剪
+    async fn fake_manifest_server(body: &'static str) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let doc = serde_json::from_str::<serde_json::Value>(body).unwrap();
+        let router = Router::new().route(
+            "/update.json",
+            // 测试模块里的 get 助手遮蔽了 axum::routing::get，这里写全路径
+            axum::routing::get(move || {
+                let doc = doc.clone();
+                async move { axum::response::Json(doc) }
+            }),
+        );
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        format!("http://{addr}/update.json")
+    }
+
+    fn latest_state(manifest: String) -> SharedState {
+        Arc::new(AppState {
+            db: Mutex::new(open_db(":memory:")),
+            data_dir: String::new(),
+            update_manifest: manifest,
+        })
+    }
+
+    #[tokio::test]
+    async fn latest_proxies_version_and_urls_without_signatures() {
+        let manifest = fake_manifest_server(
+            r#"{"version":"9.9.9","pub_date":"2026-12-17T00:00:00Z","notes":"x","platforms":{
+                "windows-x86_64-nsis":{"signature":"SIG","url":"https://cos/LiteInvoke_9.9.9_x64-setup.exe"},
+                "darwin-aarch64":{"signature":"SIG","url":"https://cos/LiteInvoke_aarch64.app.tar.gz"}}}"#,
+        )
+        .await;
+        let resp = v1_latest(State(latest_state(manifest))).await.unwrap();
+        let v = serde_json::to_value(resp.0).unwrap();
+        assert_eq!(v["version"], "9.9.9");
+        assert_eq!(v["pub_date"], "2026-12-17T00:00:00Z");
+        assert_eq!(
+            v["platforms"]["windows-x86_64-nsis"],
+            "https://cos/LiteInvoke_9.9.9_x64-setup.exe"
+        );
+        assert!(v.to_string().find("signature").is_none(), "签名不该上页面");
+        assert!(v.get("notes").is_none());
+    }
+
+    #[tokio::test]
+    async fn latest_unreachable_is_bad_gateway() {
+        // 端口 1 几乎必拒绝连接：清单拿不到时给 502，页面回退到下载页
+        let err = v1_latest(State(latest_state("http://127.0.0.1:1/update.json".into())))
+            .await
+            .unwrap_err();
+        assert_eq!(err, StatusCode::BAD_GATEWAY);
     }
 
     async fn get(app: Router, uri: &str, range: Option<&str>) -> Response {
