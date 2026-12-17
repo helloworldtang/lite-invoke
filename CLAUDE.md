@@ -51,6 +51,8 @@ python3 lite-invoke-client/scripts/cos_put_with_name.py \
 
 tccli cos 两个坑：进度条带 `\r`，不要 `tail -1` 后 grep Succeed（会假失败），要全量输出里 grep；参数名是下划线（`--cos_key`）。
 
+**下载页主链是同源 `/dl/`**（server 从盒子本地盘直出，Content-Disposition 文件名正确、支持 Range 续传）：安装包除上 COS 外还要 scp 一份到盒子 `/opt/liteinvoke/data/dl/`，release.sh 只发二进制不带包。
+
 **自动更新**：签名私钥在本机 `~/.tauri/liteinvoke.key`（空密码）+ GitHub Secrets（TAURI_SIGNING_PRIVATE_KEY[_PASSWORD]）；CI 用 Secrets 签名，`includeUpdaterJson` 产出 latest.json。更新端点 = COS `update.json`（稳定链接，每版重传）。macOS 构建未签名，自动更新仅 Windows/Linux 可用。
 
 ### 4. 更新下载页并部署 server
@@ -64,9 +66,9 @@ bash lite-invoke-server/deploy/release.sh
 ### 5. 验收（无代理做，模拟真实用户）
 
 ```bash
-curl -sI "https://liteinvoke-download-1255579731.cos.ap-shanghai.myqcloud.com/<文件名>"   # 匿名 200
-curl -sI ... | grep Content-Length   # 与本地字节对账
-curl -s https://liteinvoke.ai-as.cc/download | grep -c liteinvoke-download   # 线上页指向新桶
+curl -sI "https://liteinvoke.ai-as.cc/dl/<文件名>" | grep -iE 'HTTP|content-length|content-disposition'   # 200 + 文件名，字节与本地对账
+curl -s -r 0-99 -o /dev/null -w '%{http_code}\n' "https://liteinvoke.ai-as.cc/dl/<文件名>"   # 206 = 断点续传在位（200 即回退）
+curl -s https://liteinvoke.ai-as.cc/download | grep -c "/dl/LiteInvoke_<版本>"   # 线上页指向新包
 ```
 
 ## server 单独发版
