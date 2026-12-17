@@ -1,0 +1,17 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "lite-invoke",
+  "description": "LiteInvoke 插件市场：把 LiteInvoke 集合的接口定义加载进编码代理",
+  "owner": {
+    "name": "helloworldtang"
+  },
+  "plugins": [
+    {
+      "name": "liteinvoke",
+      "description": "读取 LiteInvoke 集合的接口定义（方法/URL/参数/请求体），按需通过 liteinvoke-cli 实际发送请求",
+      "source": "./lite-invoke-plugins",
+      "category": "development",
+      "homepage": "https://liteinvoke.ai-as.cc/"
+    }
+  ]
+}

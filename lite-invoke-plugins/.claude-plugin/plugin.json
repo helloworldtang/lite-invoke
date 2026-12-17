@@ -1,0 +1,9 @@
+{
+  "name": "liteinvoke",
+  "description": "LiteInvoke 集合接口查询：读取集合 JSON 的接口定义，按需通过 liteinvoke-cli 实际调用",
+  "author": {
+    "name": "helloworldtang"
+  },
+  "homepage": "https://liteinvoke.ai-as.cc/",
+  "license": "MIT"
+}

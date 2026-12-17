@@ -42,7 +42,7 @@ export async function runCollection(collection: Collection): Promise<RunResult[]
   for (const req of collection.requests) {
     if (parseCredConfig(req.credentialConfig) && req.type === 'http') continue
     if (req.type !== 'http') {
-      results.push({ id: req.id, name: req.name, method: '-', url: '-', status: null, ok: false, ms: 0, error: 'CLI v0.1 仅支持 HTTP 请求' })
+      results.push({ id: req.id, name: req.name, method: '-', url: '-', status: null, ok: false, ms: 0, error: 'CLI 仅支持 HTTP 请求' })
       continue
     }
     const inject = resolveInjection(collection.requests as CredRequest[], req.id, captured, collection.folders as FolderNode[])
