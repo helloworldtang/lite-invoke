@@ -57,6 +57,14 @@ tccli cos 两个坑：进度条带 `\r`，不要 `tail -1` 后 grep Succeed（�
 
 **自动更新**：签名私钥在本机 `~/.tauri/liteinvoke.key`（空密码）+ GitHub Secrets（TAURI_SIGNING_PRIVATE_KEY[_PASSWORD]）；CI 用 Secrets 签名，`includeUpdaterJson` 产出 latest.json。更新端点 = COS `update.json`（稳定链接，每版重传）。macOS 构建未签名，自动更新仅 Windows/Linux 可用。
 
+### 3b. CLI 发 npm（lite-invoke-cli 有改动时，版本号已在第 0 步同步）
+
+```bash
+cd lite-invoke-cli && HTTPS_PROXY=http://127.0.0.1:7897 HTTP_PROXY=http://127.0.0.1:7897 npm publish
+```
+
+账号开了 2FA（auth-and-writes）且 `auth-type=web`：发布要在**真终端**跑（授权流程等回车开浏览器），Claude Code 的 `!`/非 TTY 会直接 EOTP 退出。`~/.npmrc` token 失效时同样带代理 env `npm login`（裸连 `/-/v1/login` 会间歇 ECONNRESET）。发布后等 CDN 传播（实测约 1 分钟）`npm view liteinvoke-cli version` 出新版本，再用 `npx -p liteinvoke-cli liteinvoke --version` 真装复核。
+
 ### 4. 更新下载页并部署 server
 
 `lite-invoke-server/static/download.html` 替换版本号与六条直链（mac Apple Silicon + Intel / Windows MSI + EXE / Linux deb + AppImage；rpm 引导去 GitHub Releases），然后：
