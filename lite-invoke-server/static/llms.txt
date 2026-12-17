@@ -12,7 +12,8 @@ LiteInvoke 是一款免费的桌面应用（macOS / Windows / Linux），基于 
 - Postman 迁移：支持 Postman Collection v2.1 JSON 整树导入 / 导出（含认证配置映射），导出兼容 Postman / Apifox，随时可回迁。
 - 响应分析：DNS / TCP / TTFB / Download 分阶段耗时瀑布图，行号 + 语法高亮，JSON 美化。
 - 云同步：集合以集合为单位上传 / 拉取；后端按账号（JWT sub）隔离数据，集合包上限 2MB。
-- CLI（开发中）：`liteinvoke` 命令行无 GUI 运行集合与测试，可脚本化、可接入 CI。
+- CLI：npm 包 `liteinvoke-cli`（`npm i -g liteinvoke-cli`，Node ≥ 18 零依赖）。`liteinvoke run <collection.json> [--json]` 无 GUI 顺序运行桌面端导出的集合，凭证源先执行、token 自动注入业务请求，失败退出码 1 可接入 CI。
+- 编码代理插件：Claude Code 插件市场，`claude plugin marketplace add helloworldtang/lite-invoke` 后 `claude plugin install liteinvoke@lite-invoke`，把集合里的接口定义加载进代理。
 - 许可：MIT 开源，免费使用；官方下载页 https://liteinvoke.ai-as.cc/download
 
 ## 页面

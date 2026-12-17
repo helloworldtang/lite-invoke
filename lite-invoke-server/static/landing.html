@@ -168,9 +168,11 @@ footer a:hover{color:var(--orange)}
 
 <div class="section" id="cli"><div class="wrap">
   <h2>CLI 与编码代理插件</h2>
-  <p class="lead">不离开编辑器也能跑集合与测试——规划中，先占个位</p>
-  <div class="cli-card"><span class="prompt">$</span> npm install -g liteinvoke-cli <span class="badge">即将推出</span></div>
-  <p style="font-size:12.5px;color:#6b6b6b;margin:12px 0 26px;line-height:1.8">LiteInvoke CLI：无 GUI 运行集合、测试与 API 工作流，可脚本化、可接入 CI。<br>LiteInvoke Plugins：把 LiteInvoke 的集合与最佳实践加载进你的编码代理（Claude 等），构建 API 时随手可查。</p>
+  <p class="lead">不离开终端也能跑集合：CLI 一条命令，编码代理插件两步安装</p>
+  <div class="cli-card"><span class="prompt">$</span> npm install -g liteinvoke-cli <span class="badge">npm 可用</span></div>
+  <div class="cli-card" style="margin-top:10px"><span class="prompt">$</span> claude plugin marketplace add helloworldtang/lite-invoke <span class="badge">Claude Code</span></div>
+  <div class="cli-card" style="margin-top:10px"><span class="prompt">$</span> claude plugin install liteinvoke@lite-invoke</div>
+  <p style="font-size:12.5px;color:#6b6b6b;margin:12px 0 26px;line-height:1.8">LiteInvoke CLI：无 GUI 运行桌面端导出的集合 JSON，登录凭证自动注入，失败退出码 1 可直接接入 CI。<br>LiteInvoke Plugins：把集合里的接口定义加载进编码代理（Claude Code），写 API 代码时直接引用真实接口。</p>
 </div></div>
 
 <div class="section" id="faq"><div class="wrap">

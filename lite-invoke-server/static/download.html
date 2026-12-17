@@ -97,9 +97,10 @@ footer .wrap{display:flex;justify-content:space-between}
 </div>
 
 <section class="blk" id="cli">
-  <h2>LiteInvoke CLI <span class="soon">即将推出</span></h2>
+  <h2>LiteInvoke CLI <span class="live">npm 可用</span></h2>
   <div class="code"><span class="prompt">$</span> npm install -g liteinvoke-cli <button class="copy" onclick="navigator.clipboard.writeText('npm install -g liteinvoke-cli')">复制</button></div>
-  <p>无 GUI 运行集合、测试与 API 工作流，可脚本化、可接入 CI，不依赖编辑器。把 LiteInvoke 的 skills 装进你的编码代理，构建 API 时随手可查。</p>
+  <div class="code" style="margin-top:8px"><span class="prompt">$</span> liteinvoke run collection.json --json <button class="copy" onclick="navigator.clipboard.writeText('liteinvoke run collection.json --json')">复制</button></div>
+  <p>无 GUI 运行 LiteInvoke 集合：桌面端导出的集合 JSON 一条命令顺序执行，登录凭证自动注入业务请求，逐请求 ✓/✗ + 耗时报告，失败退出码 1 直接做 CI 门禁。Node ≥ 18，零依赖。</p>
 </section>
 
 <section class="blk" id="plugins">
