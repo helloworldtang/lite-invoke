@@ -9,6 +9,7 @@ import {
   NRadioButton,
   NRadioGroup,
   NSelect,
+  NSplit,
   NSwitch,
   NTabPane,
   NTabs,
@@ -426,6 +427,17 @@ const grpcCanSend = computed(
     !!grpcMethod.value,
 )
 
+/* ---------- 请求 / 响应分栏（可拖，比例记住） ---------- */
+const REQ_SPLIT_KEY = 'liteinvoke.split.request'
+const reqSplit = ref<number>(Number(localStorage.getItem(REQ_SPLIT_KEY)) || 0.5)
+function onReqSplit(v: number | string) {
+  const n = typeof v === 'number' ? v : parseFloat(String(v)) / 100
+  if (!Number.isNaN(n)) {
+    reqSplit.value = n
+    localStorage.setItem(REQ_SPLIT_KEY, String(n))
+  }
+}
+
 /* ---------- 保存（Postman 式分裂按钮：主保存 + 另存为下拉） ---------- */
 
 const saveOptions: DropdownOption[] = [{ label: '另存为…', key: 'saveas' }]
@@ -474,8 +486,9 @@ async function onSaveAs() {
         <n-input
           v-model:value="t.draftName"
           class="name-input"
-          placeholder="请求名称"
+          placeholder="请求名称（回车保存）"
           :title="breadcrumb"
+          @keydown.enter.prevent="onSave"
         />
         <span
           v-if="injBadge"
@@ -569,6 +582,16 @@ async function onSaveAs() {
         </n-tooltip>
       </div>
 
+      <n-split
+        direction="vertical"
+        class="editor-split"
+        :size="reqSplit"
+        :min="0.18"
+        :max="0.85"
+        @update:size="onReqSplit"
+      >
+        <template #1>
+        <div class="req-pane">
       <div v-if="!isGrpc" class="editor-tabs">
         <n-tabs v-model:value="activePane" type="line" size="small">
           <n-tab-pane name="params" :tab="`Params${queryRows.filter(r => r.enabled && r.key).length ? ' (' + queryRows.filter(r => r.enabled && r.key).length + ')' : ''}`">
@@ -590,7 +613,6 @@ async function onSaveAs() {
                   <span class="radio-dot" />{{ m }}
                 </span>
               </div>
-              <div class="head-spacer" />
               <template v-if="body?.mode === 'raw'">
                 <n-select
                   :value="rawLang"
@@ -617,6 +639,7 @@ async function onSaveAs() {
                   Beautify
                 </button>
               </template>
+              <div class="head-spacer" />
             </div>
             <div v-if="jsonError" class="json-error">{{ jsonError }}</div>
             <CodeEditor
@@ -846,7 +869,12 @@ async function onSaveAs() {
         <CodeEditor v-model="grpcBody" lang="json" height="160px" />
       </div>
 
-      <ResponsePanel v-if="t" :request-id="t.requestId" :req-type="t.draftType" />
+        </div>
+        </template>
+        <template #2>
+          <ResponsePanel v-if="t" :request-id="t.requestId" :req-type="t.draftType" />
+        </template>
+      </n-split>
     </template>
     <div v-else class="editor-empty">
       <n-empty description="从左侧打开或新建一个请求（⌘ 顶部「+」直达）" style="margin-top: 120px" />

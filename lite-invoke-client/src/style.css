@@ -769,11 +769,21 @@ body {
 }
 
 /* ---------- Params / Headers / Body ---------- */
-.editor-tabs {
+/* 请求区 / 响应区可拖分栏（Postman 同款）：比例由 n-split 管，两边各自内部滚动 */
+.editor-split {
+  flex: 1;
+  min-height: 0;
   margin-top: 14px;
-  max-height: 45%;
+}
+
+.req-pane {
+  height: 100%;
   overflow: auto;
-  flex: none;
+  padding-right: 4px;
+}
+
+.editor-tabs {
+  margin-top: 0;
 }
 
 .body-modes {
