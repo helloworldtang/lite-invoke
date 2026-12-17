@@ -1,5 +1,6 @@
 import { buildUrl, parseHttpConfig, type Collection } from './collection.js'
 import { jsonPathGet, parseCredConfig, resolveInjection, type CredRequest, type FolderNode } from './cred.js'
+import { PKG_NAME, VERSION } from './version.js'
 
 export interface RunResult {
   id: string
@@ -67,6 +68,10 @@ async function runHttpRequest(
   for (const h of cfg.headers) if (h.enabled && h.key) headers[h.key] = h.value
   if (inject && !Object.keys(headers).some(k => k.toLowerCase() === inject.headerName.toLowerCase())) {
     headers[inject.headerName] = inject.headerValue
+  }
+  // 显式 UA 替代 undici 默认的 "node"：被调方日志能认出是本工具哪个版本发的；集合里手设的 UA 优先
+  if (!Object.keys(headers).some(k => k.toLowerCase() === 'user-agent')) {
+    headers['User-Agent'] = `${PKG_NAME}/${VERSION}`
   }
   if (cfg.body.mode === 'raw' && cfg.body.raw?.text && !Object.keys(headers).some(k => k.toLowerCase() === 'content-type')) {
     headers['Content-Type'] = cfg.body.raw.lang === 'json' ? 'application/json' : 'text/plain'

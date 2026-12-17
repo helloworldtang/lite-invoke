@@ -1,0 +1,112 @@
+# CLI 发 npm：推 cli-v* tag → 自动构建 + 发布 liteinvoke-cli，本机不登录、不过 2FA。
+# 桌面端的 v* tag 走 release.yml（整版时那里也会补发 CLI：版本未上 npm 才发）。
+#
+# 用法（CLI 单独 patch）：
+#   cd lite-invoke-cli && npm version patch --no-git-tag-version
+#   git commit -am "cli: …" && git tag -a cli-vX.Y.Z -m "…" && git push origin main cli-vX.Y.Z
+#   （npm version 默认打的是 vX.Y.Z，与桌面端 tag 撞名，所以关掉自动打 tag、手动打 cli-v 前缀）
+#
+# 认证：优先 trusted publishing（OIDC：npm 包 Settings → Trusted publisher 登记 helloworldtang/lite-invoke
+#   + 本文件名 cli-release.yml）；或仓库 secret NPM_TOKEN（granular、bypass 2FA、仅本包写权限）——两者都有时 token 优先。
+# 安全试跑：Actions 页面 dispatch 本工作流并勾 dry_run —— 只跑自检与构建，不发布。
+# 成功可见信号三重：① 自动建 GitHub Release（--latest=false，不抢桌面端 Latest 位）② Step Summary
+#   ③ 发布后轮询 registry 确认版本真的可见（观测不闸门：超时只 warning，别把传播延迟的成功打成失败）。
+name: CLI Release
+
+on:
+  push:
+    tags:
+      - 'cli-v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: '只跑自检与构建，不发布（验证工作流用）'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write # 建 GitHub Release
+  id-token: write # npm provenance / trusted publishing
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: lite-invoke-cli
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          cache: npm
+          cache-dependency-path: lite-invoke-cli/package-lock.json
+      # trusted publishing 需 npm ≥ 11.5.1（Node 24 自带的小版本不保证），升一步兜底
+      - run: npm install -g npm@latest
+      - run: npm ci
+      - run: npm run build
+      - run: npm run typecheck
+      - run: npm test
+      # 上传前把「发了才发现」的问题挡住：tag↔版本一致、bin 有效（npm 会静默剥掉带 ./ 的 bin）、
+      # files 覆盖入口、tarball 真含入口、版本未被 registry 占用。必须在 build 之后跑。
+      - name: 发布前置自检
+        run: node scripts/preflight.mjs ${{ inputs.dry_run && '--allow-published' || '' }}
+        env:
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+      - name: 认证方式探测（有 NPM_TOKEN secret 走 token，否则 trusted publishing）
+        run: echo "HAS_NPM_TOKEN=${{ secrets.NPM_TOKEN != '' && '1' || '0' }}" >> "$GITHUB_ENV"
+      - name: 发布到 npm（NPM_TOKEN）
+        if: ${{ !inputs.dry_run && env.HAS_NPM_TOKEN == '1' }}
+        run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: 发布到 npm（trusted publishing / OIDC）
+        if: ${{ !inputs.dry_run && env.HAS_NPM_TOKEN != '1' }}
+        run: npm publish --provenance --access public
+      # 可见信号：Releases 页有条目 + published 通知邮件（Actions 成功默认不发邮件、npm 也不发）。
+      # 顺序铁则：排在「确认 registry 可见」之前——Release 只依赖 publish 成功，不被事后观测挟持。
+      - name: 建 GitHub Release（不抢桌面端 Latest 位）
+        if: ${{ github.event_name == 'push' && !inputs.dry_run }}
+        run: |
+          V=$(npm pkg get version | tr -d '"')
+          gh release create "$GITHUB_REF_NAME" --verify-tag --latest=false \
+            --title "liteinvoke-cli@$V" \
+            --notes "npm 包 \`liteinvoke-cli@$V\` 已发布：https://www.npmjs.com/package/liteinvoke-cli/v/$V"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # 「发成功了但拉不到」要知道——但观测不闸门：直打 registry 带随机 query 绕 CDN 负缓存，
+      # 超时只 warning（v0.24.1/v0.25.0 两次把成功发布误判成失败的教训，抄自 exomind-cli）。
+      - name: 确认版本已在 registry 可见（观测不闸门）
+        if: ${{ github.event_name == 'push' && !inputs.dry_run }}
+        run: |
+          V=$(npm pkg get version | tr -d '"')
+          code=000
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/liteinvoke-cli/$V?t=$RANDOM$RANDOM")
+            if [ "$code" = "200" ]; then
+              echo "registry 已可见：liteinvoke-cli@$V（第 $((i*10)) 秒内，HTTP $code）"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::warning::发布后 5 分钟内 registry 未见到 liteinvoke-cli@$V（最后 HTTP $code），请手动 curl https://registry.npmjs.org/liteinvoke-cli/$V 复核（可能只是传播延迟）"
+      - name: 结果写进 Summary
+        if: always()
+        run: |
+          V=$(npm pkg get version | tr -d '"')
+          {
+            echo "### CLI 发 npm：\`${GITHUB_REF_NAME}\`"
+            echo ""
+            if [ "${{ inputs.dry_run }}" = "true" ]; then
+              echo "> **dry run**：只跑了自检与构建，未发布。"
+              echo ""
+            fi
+            echo "| 项 | 值 |"
+            echo "|---|---|"
+            echo "| 包 / 命令 | \`liteinvoke-cli\` / \`liteinvoke\`, \`liteinvoke-cli\` |"
+            echo "| 仓内版本 | \`$V\` |"
+            echo "| registry 当前版本 | \`$(npm view liteinvoke-cli version 2>/dev/null || echo '查询失败')\` |"
+            echo "| 包页面 | https://www.npmjs.com/package/liteinvoke-cli |"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -15,10 +15,13 @@ npm install -g liteinvoke-cli
 ```bash
 liteinvoke run <collection.json>          # 顺序执行集合内 HTTP 请求，输出报告
 liteinvoke run <collection.json> --json   # 机器可读输出（CI 用）
+liteinvoke doctor [collection.json]       # 环境自检：版本 / 有无新版 / 集合文件能否解析
 liteinvoke --version
 ```
 
-有请求失败时进程退出码为 1，可直接做 CI 门禁。
+有请求失败时进程退出码为 1，可直接做 CI 门禁；`--json` 下错误也走 stdout 的 `{"error": …}`，脚本只读 stdout 即可。`doctor` 带 `--json` 输出机器可读报告，集合文件解析不过退出码 1。
+
+命令会每天最多一次查 npm 有无新版，有则在 stderr 提示一行；`LITEINVOKE_SKIP_UPDATE_CHECK=1` 可关。请求头默认带 `User-Agent: liteinvoke-cli/<版本>`（集合里手设的 UA 优先）。
 
 ## 集合文件从哪来
 

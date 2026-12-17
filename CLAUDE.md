@@ -15,8 +15,11 @@ Monorepo 四件：`lite-invoke-client`（Tauri v2 桌面端）/ `lite-invoke-ser
 ```bash
 cd lite-invoke-client/src-tauri && cargo test   # Rust 单测；必须看完整输出——--quiet|tail 会截掉 lib 测试块，误判 0 用例
 cd lite-invoke-client && npm run build && npm test
-cd lite-invoke-cli && npm test
+cd lite-invoke-cli && npm run typecheck && npm test   # 测试含 docs.test.ts：文档/下载页里的 liteinvoke 示例必须真能跑
+cd lite-invoke-server && cargo test && cargo clippy --all-targets -- -D warnings
 ```
+
+CLI 测试里的护栏：`bin-alias`（双命令名契约）、`docs`（README / SKILL / 下载页示例对齐 cli.ts 真值）、`cli`（真进程冒烟：help 跟随调用名、--json 错误走 stdout、退出码）。加命令/选项先改 `src/cli.ts`，文档测试会自动跟着要求文档同步。
 
 ### 2. 打 tag 触发 CI
 
@@ -59,13 +62,25 @@ tccli cos 两个坑：进度条带 `\r`，不要 `tail -1` 后 grep Succeed（�
 
 **自动更新**：签名私钥在本机 `~/.tauri/liteinvoke.key`（空密码）+ GitHub Secrets（TAURI_SIGNING_PRIVATE_KEY[_PASSWORD]）；CI 用 Secrets 签名，`includeUpdaterJson` 产出 latest.json。更新端点 = COS `update.json`（稳定链接，每版重传）。macOS 构建未签名，自动更新仅 Windows/Linux 可用。
 
-### 3b. CLI 发 npm（lite-invoke-cli 有改动时，版本号已在第 0 步同步）
+### 3b. CLI 发 npm（CI 做，本机不登录、不过 2FA）
+
+整版发版（`v*` tag）时 release.yml 的 `publish-cli` job 会**顺带补发 CLI**：版本已在 npm 就跳过（CLI 没变 / 已单独发过），不重发不 403。CLI 单独 patch 走 **`cli-v*` tag**：
 
 ```bash
-cd lite-invoke-cli && HTTPS_PROXY=http://127.0.0.1:7897 HTTP_PROXY=http://127.0.0.1:7897 npm publish
+cd lite-invoke-cli
+npm version patch --no-git-tag-version        # npm version 默认打的 vX.Y.Z 会与桌面端 tag 撞名，关掉自动打 tag
+cd .. && git commit -am "cli: …" && git tag -a cli-vX.Y.Z -m "cli: …" && git push origin main cli-vX.Y.Z
 ```
 
-账号开了 2FA（auth-and-writes）且 `auth-type=web`：发布要在**真终端**跑（授权流程等回车开浏览器），Claude Code 的 `!`/非 TTY 会直接 EOTP 退出。`~/.npmrc` token 失效时同样带代理 env `npm login`（裸连 `/-/v1/login` 会间歇 ECONNRESET）。发布后等 CDN 传播（实测约 1 分钟）`npm view liteinvoke-cli version` 出新版本，再用 `npx -p liteinvoke-cli liteinvoke --version` 真装复核。
+- 认证：trusted publishing（OIDC，npm 包 Settings → Trusted publisher 登记 `helloworldtang/lite-invoke` + `release.yml`、`cli-release.yml`）或仓库 secret `NPM_TOKEN`（granular、bypass 2FA）；两者都有时 token 优先。
+- 上传前 `scripts/preflight.mjs` 自检：tag↔版本一致、bin 不带 `./`（npm 会**静默剥掉**）、files 覆盖入口、tarball 真含入口、版本未被 registry 占用。本地：`npm run preflight`。
+- 成功可见信号：GitHub Release（`--latest=false` 不抢桌面端 Latest 位，有邮件）+ Step Summary + 发布后轮询 registry（观测不闸门，超时只 warning）。
+- 改了 `cli-release.yml` / `release.yml` 的发布段 / preflight 后，Actions 页面 dispatch「CLI Release」勾 `dry_run=true` 试跑（别拿真版本试，403）。
+- 历史坑：本机 `npm publish` 在 Claude Code 的 `!`（非 TTY）里会直接 EOTP 退出且 URL 被打码；`npm login` 裸连 `/-/v1/login` 间歇 ECONNRESET——改走 CI 后这两条都不再碰。
+
+### 3c. main 分支 CI
+
+推 main / PR 自动跑 `.github/workflows/ci.yml` 四处质量门：server（cargo test + clippy -D warnings）/ client Rust（cargo test，先产前端 dist）/ 前端（vue-tsc + vite build + vitest）/ CLI（tsc --noEmit + vitest + preflight --skip-registry）。本地对应第 1 步。
 
 ### 4. 更新下载页并部署 server
 

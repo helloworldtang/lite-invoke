@@ -10,7 +10,10 @@
   "scripts": {
     "build": "tsc",
     "dev": "tsc --watch",
+    "typecheck": "tsc --noEmit",
+    "pretest": "npm run build",
     "test": "vitest run",
+    "preflight": "node scripts/preflight.mjs --skip-registry",
     "prepublishOnly": "npm run build"
   },
   "engines": {
@@ -44,6 +47,7 @@
     "@types/node": "^22.0.0"
   },
   "files": [
+    "bin",
     "dist",
     "LICENSE"
   ],
