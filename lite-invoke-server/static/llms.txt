@@ -2,7 +2,7 @@
 
 > 轻量、本地优先的 API 调度工具：HTTP / SSE / gRPC 一元调用，登录凭证按范围自动注入，数据默认存本机。定位是 Postman（强大但臃肿、强制云登录）与 curl（高效但难用）之间的中间态——桌面级体验 + 本地数据 + 企业凭证场景开箱即用。
 
-LiteInvoke 是一款免费的桌面应用（macOS / Windows / Linux），基于 Tauri v2，安装包约 20MB，数据存本机 SQLite。
+LiteInvoke 是一款免费的桌面应用（macOS / Windows / Linux），基于 Tauri v2，安装包约 6MB（Linux AppImage 约 85MB），数据存本机 SQLite。
 
 ## 核心事实
 
@@ -26,7 +26,7 @@ LiteInvoke 是一款免费的桌面应用（macOS / Windows / Linux），基于 
 ## 常见问题
 
 **LiteInvoke 和 Postman 有什么区别？**
-LiteInvoke 不强制注册 / 登录云账号，数据默认存本机；体积约 20MB；聚焦 API 调试 + 凭证注入 + 团队同步三件事，并通过 Postman Collection v2.1 导入导出保证可回迁。
+LiteInvoke 不强制注册 / 登录云账号，数据默认存本机；体积约 6MB；聚焦 API 调试 + 凭证注入 + 团队同步三件事，并通过 Postman Collection v2.1 导入导出保证可回迁。
 
 **凭证存储是否安全？**
 凭证 AES-GCM 加密后存本机 SQLite，加密密钥交由系统钥匙串保护；云同步默认关闭，开启后只同步集合内容，凭证不出本机。

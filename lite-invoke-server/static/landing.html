@@ -39,7 +39,7 @@
     "@type": "FAQPage",
     "mainEntity": [
       { "@type": "Question", "name": "LiteInvoke 是什么？", "acceptedAnswer": { "@type": "Answer", "text": "LiteInvoke 是一款轻量、本地优先的 API 调度工具：HTTP / SSE / gRPC 一元调用，登录凭证按文件夹、集合范围自动注入，请求数据存本机 SQLite。免费桌面应用，支持 macOS / Windows / Linux。" } },
-      { "@type": "Question", "name": "LiteInvoke 和 Postman 有什么区别？", "acceptedAnswer": { "@type": "Answer", "text": "LiteInvoke 不强制注册登录云账号，数据默认存本机；安装包约 20MB，启动秒开；聚焦 API 调试、凭证注入、团队同步三件事，并支持 Postman Collection v2.1 整树导入导出，随时可回迁。" } },
+      { "@type": "Question", "name": "LiteInvoke 和 Postman 有什么区别？", "acceptedAnswer": { "@type": "Answer", "text": "LiteInvoke 不强制注册登录云账号，数据默认存本机；安装包约 6MB，启动秒开；聚焦 API 调试、凭证注入、团队同步三件事，并支持 Postman Collection v2.1 整树导入导出，随时可回迁。" } },
       { "@type": "Question", "name": "凭证存储在哪里，安全吗？", "acceptedAnswer": { "@type": "Answer", "text": "凭证使用 AES-GCM 加密后存本机 SQLite，加密密钥由系统钥匙串（macOS Keychain 等）保护；云同步默认关闭，开启后仅同步集合内容，凭证不出本机。" } },
       { "@type": "Question", "name": "支持 SSE 的 POST 请求吗？", "acceptedAnswer": { "@type": "Answer", "text": "支持。多数工具只支持 GET 方式的 SSE，LiteInvoke 支持 POST + Body 的 SSE 流式调用，适合调用大模型流式接口。" } },
       { "@type": "Question", "name": "gRPC 调用需要提前编译 proto 吗？", "acceptedAnswer": { "@type": "Answer", "text": "不需要。在 LiteInvoke 里粘贴 .proto 源码即可解析出服务与方法列表，填上地址直接调用。" } }
@@ -158,7 +158,7 @@ footer a:hover{color:var(--orange)}
     <div class="fcard"><div class="ic f-green">🔒</div><h3>本地优先</h3><p>数据存本机 SQLite，凭证 AES-GCM 加密 + 系统钥匙串。云同步是可选功能，默认完全关闭。</p></div>
     <div class="fcard"><div class="ic f-yellow">📦</div><h3>Postman 一键迁移</h3><p>粘贴 Postman Collection JSON 整树导入（含认证配置映射）；导出同样兼容 Postman / Apifox。</p></div>
     <div class="fcard"><div class="ic f-purple">⏱</div><h3>响应瀑布分析</h3><p>DNS / TCP / TTFB / Download 分阶段耗时瀑布图，行号 + 语法高亮，JSON 美化一键完成。</p></div>
-    <div class="fcard"><div class="ic f-teal">🖥</div><h3>轻快常驻</h3><p>系统 WebView 驱动，安装包约 20MB，冷启动秒开。macOS / Windows / Linux 三平台。</p></div>
+    <div class="fcard"><div class="ic f-teal">🖥</div><h3>轻快常驻</h3><p>系统 WebView 驱动，安装包约 6MB，冷启动秒开。macOS / Windows / Linux 三平台。</p></div>
   </div>
 </div></div>
 
@@ -181,7 +181,7 @@ footer a:hover{color:var(--orange)}
   <p class="lead">关于 LiteInvoke 的定位、凭证安全与迁移</p>
   <div class="faq">
     <details open><summary>LiteInvoke 是什么？</summary><p>一款轻量、本地优先的 API 调度工具：HTTP / SSE / gRPC 一元调用，登录凭证按文件夹、集合范围自动注入，请求数据存本机 SQLite。免费桌面应用，支持 macOS / Windows / Linux。</p></details>
-    <details><summary>LiteInvoke 和 Postman 有什么区别？</summary><p>不强制注册登录云账号，数据默认存本机；安装包约 20MB、启动秒开；聚焦 API 调试、凭证注入、团队同步三件事，并支持 Postman Collection v2.1 整树导入导出，随时可回迁。</p></details>
+    <details><summary>LiteInvoke 和 Postman 有什么区别？</summary><p>不强制注册登录云账号，数据默认存本机；安装包约 6MB、启动秒开；聚焦 API 调试、凭证注入、团队同步三件事，并支持 Postman Collection v2.1 整树导入导出，随时可回迁。</p></details>
     <details><summary>凭证存储在哪里，安全吗？</summary><p>凭证使用 AES-GCM 加密后存本机 SQLite，加密密钥由系统钥匙串（macOS Keychain 等）保护；云同步默认关闭，开启后仅同步集合内容，凭证不出本机。</p></details>
     <details><summary>支持 SSE 的 POST 请求吗？</summary><p>支持。多数工具只支持 GET 方式的 SSE，LiteInvoke 支持 POST + Body 的 SSE 流式调用，适合调用大模型流式接口。</p></details>
     <details><summary>gRPC 调用需要提前编译 proto 吗？</summary><p>不需要。粘贴 .proto 源码即可解析出服务与方法列表，填上地址直接调用。</p></details>
