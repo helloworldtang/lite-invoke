@@ -4,7 +4,7 @@
   "description": "LiteInvoke CLI — 无 GUI 运行 LiteInvoke 集合：HTTP 请求顺序执行 + 凭证自动注入 + 结果报告（可接入 CI）",
   "type": "module",
   "bin": {
-    "liteinvoke": "./bin/liteinvoke.js"
+    "liteinvoke": "bin/liteinvoke.js"
   },
   "scripts": {
     "build": "tsc",
