@@ -46,15 +46,27 @@ where
         parts: &mut axum::http::request::Parts,
         _state: &S,
     ) -> Result<Self, Self::Rejection> {
+        let ua = parts
+            .headers
+            .get("User-Agent")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("-")
+            .to_string();
         let auth = parts
             .headers
             .get("Authorization")
             .and_then(|v| v.to_str().ok())
             .unwrap_or("");
         let Some(token) = auth.strip_prefix("Bearer ") else {
+            eprintln!("auth 401 need-bearer path={} ua={ua}", parts.uri.path());
             return Err((StatusCode::UNAUTHORIZED, "需要登录（Bearer token）".into()));
         };
-        let sub = verify_sub(token).await.map_err(|e| (StatusCode::UNAUTHORIZED, e))?;
+        // 拒签原因进日志：客户端把所有 401 都显示成「登录已过期」，不记日志就查不到真因
+        let sub = verify_sub(token).await.map_err(|e| {
+            let (kid, alg) = jwt_header(token);
+            eprintln!("auth 401 {e} path={} kid={kid} alg={alg} ua={ua}", parts.uri.path());
+            (StatusCode::UNAUTHORIZED, e)
+        })?;
         Ok(AuthSub(sub))
     }
 }
@@ -163,6 +175,18 @@ async fn fetch_jwks() -> Result<HashMap<String, RsaPublicKey>, String> {
         }
     }
     Ok(out)
+}
+
+/// 只解码 JWT 头取 kid / alg（不验签），给 401 日志用；解不出就回 `-`
+fn jwt_header(token: &str) -> (String, String) {
+    let Some(h) = token.split('.').next().and_then(b64url) else {
+        return ("-".into(), "-".into());
+    };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&h) else {
+        return ("-".into(), "-".into());
+    };
+    let g = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("-").to_string();
+    (g("kid"), g("alg"))
 }
 
 fn b64url(s: &str) -> Option<String> {
