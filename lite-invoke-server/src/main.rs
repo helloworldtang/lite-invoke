@@ -75,7 +75,6 @@ static JWKS: Mutex<Option<(HashMap<String, RsaPublicKey>, std::time::Instant)>> 
     Mutex::new(None);
 
 async fn verify_sub(token: &str) -> Result<String, String> {
-    use sha2::Digest;
     let keys = jwks_keys().await?;
     let parts: Vec<&str> = token.split('.').collect();
     if parts.len() != 3 {
@@ -114,13 +113,19 @@ async fn verify_sub(token: &str) -> Result<String, String> {
     let mut signed = parts[0].to_owned();
     signed.push('.');
     signed.push_str(parts[1]);
-    let digest = sha2::Sha256::digest(signed.as_bytes());
+    verify_rs256(pk, signed.as_bytes(), &sig_bytes).map_err(|_| "token 验签失败".to_string())?;
+    Ok(sub)
+}
+
+/// RS256 = RSASSA-PKCS1-v1_5 over SHA-256(header.payload)。
+/// 注意 rsa 0.9 的 `Verifier::verify(msg, sig)` 会**自己对 msg 再 hash 一次**——
+/// 以前这里传的是已算好的摘要，等于双重哈希，任何 token 都验不过（12-17 根因）。传原文。
+fn verify_rs256(pk: &RsaPublicKey, signing_input: &[u8], sig_bytes: &[u8]) -> Result<(), String> {
     use rsa::pkcs1v15::{Signature, VerifyingKey};
     use rsa::signature::Verifier;
     let vk: VerifyingKey<sha2::Sha256> = VerifyingKey::new(pk.clone());
-    let sig = Signature::try_from(sig_bytes.as_slice()).map_err(|_| "签名格式无效".to_string())?;
-    vk.verify(&digest, &sig).map_err(|_| "token 验签失败".to_string())?;
-    Ok(sub)
+    let sig = Signature::try_from(sig_bytes).map_err(|_| "签名格式无效".to_string())?;
+    vk.verify(signing_input, &sig).map_err(|e| e.to_string())
 }
 
 async fn jwks_keys() -> Result<HashMap<String, RsaPublicKey>, String> {
@@ -544,6 +549,32 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::Engine;
+    use rsa::pkcs1v15::SigningKey;
+    use rsa::signature::{SignatureEncoding, Signer};
+
+    /// 用本地密钥真签一个 RS256 JWT，走 verify_rs256：此前把摘要当原文传给 verify()（双重哈希），
+    /// 任何真 token 都验不过——这条测试就是为它立的。
+    #[test]
+    fn verify_rs256_accepts_a_real_token_and_rejects_tampering() {
+        let mut rng = rand::thread_rng();
+        let sk = rsa::RsaPrivateKey::new(&mut rng, 2048).unwrap();
+        let pk = rsa::RsaPublicKey::from(&sk);
+        let b64 = |b: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b);
+        let header = b64(br#"{"alg":"RS256","typ":"JWT","kid":"test"}"#);
+        let claims = b64(br#"{"sub":"u1","exp":9999999999}"#);
+        let signing_input = format!("{header}.{claims}");
+        let signer: SigningKey<sha2::Sha256> = SigningKey::new(sk);
+        let sig = signer.sign(signing_input.as_bytes());
+        let sig_bytes = sig.to_vec();
+        assert!(verify_rs256(&pk, signing_input.as_bytes(), &sig_bytes).is_ok(), "真 token 必须验过");
+
+        let tampered = format!("{header}.{}", b64(br#"{"sub":"u2","exp":9999999999}"#));
+        assert!(verify_rs256(&pk, tampered.as_bytes(), &sig_bytes).is_err(), "改了 claims 必须拒绝");
+        let mut bad = sig_bytes.clone();
+        bad[0] ^= 0xff;
+        assert!(verify_rs256(&pk, signing_input.as_bytes(), &bad).is_err(), "改了签名必须拒绝");
+    }
     use axum::body::Body;
     use axum::http::{header, Request};
     use axum::response::Response;

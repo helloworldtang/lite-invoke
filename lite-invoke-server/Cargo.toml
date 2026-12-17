@@ -16,6 +16,10 @@ base64 = "0.22"
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["fs"] }
 
+# 单测用：本地生成 RSA 密钥真签真验 RS256
+[dev-dependencies]
+rand = "0.8"
+
 [profile.release]
 strip = true
 opt-level = 2
