@@ -8,6 +8,8 @@ Monorepo 四件：`lite-invoke-client`（Tauri v2 桌面端）/ `lite-invoke-ser
 
 发版前先把**四处** version 改到目标版本：`lite-invoke-client/src-tauri/tauri.conf.json`、`lite-invoke-client/src-tauri/Cargo.toml`（User-Agent 取此处的 CARGO_PKG_VERSION，漏 bump 则 UA 版本号漂移）、`lite-invoke-client/package.json`、`lite-invoke-cli/package.json`。
 
+例外：CLI 可在两次客户端发版之间单独 patch 发 npm（如 0.2.5 加 bin 别名）；此时下一次客户端发版的版本号必须**不低于** CLI 当前版本，四处再对齐。首页 / 下载页的版本不用手改——首页取 `/v1/latest`（COS update.json 的同源代理），下载页随第 4 步换链接。
+
 ### 1. 质量门（全绿才打 tag）
 
 ```bash

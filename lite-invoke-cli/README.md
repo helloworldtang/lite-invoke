@@ -8,7 +8,7 @@
 npm install -g liteinvoke-cli
 ```
 
-Node ≥ 18，零运行时依赖。
+安装后的命令是 `liteinvoke`（包名是 `liteinvoke-cli`，0.2.5 起两个名字都能用）。Node ≥ 18，零运行时依赖。
 
 ## 用法
 
