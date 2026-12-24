@@ -2,7 +2,6 @@
 import {
   NButton,
   NDropdown,
-  NEmpty,
   NIcon,
   NInput,
   NInputNumber,
@@ -18,7 +17,7 @@ import {
   type DropdownOption,
   type SelectOption,
 } from 'naive-ui'
-import { ChevronDownOutline, SaveOutline, TerminalOutline } from '@vicons/ionicons5'
+import { Add, ChevronDownOutline, PulseOutline, SaveOutline, TerminalOutline } from '@vicons/ionicons5'
 import { computed, h, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { promptName } from '../composables/prompts'
@@ -40,6 +39,8 @@ import {
   type StoredCredential,
 } from '../types'
 import CodeEditor from './CodeEditor.vue'
+import ImportCurl from './ImportCurl.vue'
+import ImportPostman from './ImportPostman.vue'
 import KvTable from './KvTable.vue'
 import ResponsePanel from './ResponsePanel.vue'
 
@@ -65,6 +66,19 @@ const BODY_MODES: BodyMode[] = ['none', 'raw', 'urlencoded', 'formdata', 'binary
 
 const tabs = useTabsStore()
 const tree = useTreeStore()
+
+/* ---------- 无标签欢迎页（空请求新建 + curl/Postman 导入直达） ---------- */
+const showCurlImport = ref(false)
+const showPostmanImport = ref(false)
+
+async function quickNew() {
+  try {
+    const { id } = await tree.createRequestSmart({ type: 'http' })
+    await tabs.open(id)
+  } catch (e) {
+    uiMessage().error(String(e))
+  }
+}
 const message = uiMessage()
 
 const t = computed(() => tabs.active)
@@ -877,7 +891,24 @@ async function onSaveAs() {
       </n-split>
     </template>
     <div v-else class="editor-empty">
-      <n-empty description="从左侧打开或新建一个请求（⌘ 顶部「+」直达）" style="margin-top: 120px" />
+      <div class="welcome">
+        <div class="welcome-mark">
+          <n-icon :size="26"><PulseOutline /></n-icon>
+        </div>
+        <div class="welcome-title">LiteInvoke</div>
+        <div class="welcome-sub">本地优先的 API 调试工作台 · HTTP / SSE 流式 / gRPC</div>
+        <div class="welcome-actions">
+          <n-button type="primary" @click="quickNew()">
+            <template #icon><n-icon :size="15"><Add /></n-icon></template>
+            新建请求
+          </n-button>
+          <n-button @click="showCurlImport = true">导入 curl</n-button>
+          <n-button @click="showPostmanImport = true">导入 Postman</n-button>
+        </div>
+        <div class="welcome-hint">双击顶部标签栏空白可快速新建 · 数据存本机</div>
+      </div>
+      <ImportCurl v-model:show="showCurlImport" />
+      <ImportPostman v-model:show="showPostmanImport" />
     </div>
   </div>
 </template>

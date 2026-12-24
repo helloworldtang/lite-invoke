@@ -53,7 +53,6 @@ tonic = { version = "0.13", default-features = false, features = [
 prost-reflect = { version = "0.15", features = ["serde"] }
 protox = "0.8"
 http = "1"
-serde_path_to_error = "0.1"
 tauri-plugin-process = "2.4.0"
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
