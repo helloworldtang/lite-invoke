@@ -54,6 +54,26 @@ export interface BodyConfig {
 /** 阶段 A+B：config 结构按 PRD §7 约定，gRPC 字段级编辑器在阶段 D 接入 */
 export type RequestConfig = Record<string, unknown>
 
+/** 差异比较前归一化：剔除全空 KV 行——UI 始终保留一行空行供输入，空行不算修改。
+ * 用 JSON 往返脱 reactive：structuredClone 克隆不了 Vue 的 proxy（DataCloneError） */
+export function normalizeRequestConfig(cfg: RequestConfig): RequestConfig {
+  const cloned = JSON.parse(JSON.stringify(cfg ?? {})) as RequestConfig
+  const strip = (rows: unknown): unknown =>
+    Array.isArray(rows)
+      ? rows.filter(r => {
+          const row = r as Record<string, unknown>
+          return Boolean(row.key || row.value || row.description)
+        })
+      : rows
+  cloned.query = strip(cloned.query)
+  cloned.headers = strip(cloned.headers)
+  const body = cloned.body as Record<string, unknown> | undefined
+  if (body && typeof body === 'object') {
+    cloned.body = { ...body, urlencoded: strip(body.urlencoded), formdata: strip(body.formdata) }
+  }
+  return cloned
+}
+
 export function defaultConfig(type: RequestType): RequestConfig {
   if (type === 'grpc') {
     return {

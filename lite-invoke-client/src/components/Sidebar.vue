@@ -10,12 +10,20 @@ import {
   type TreeOption,
 } from 'naive-ui'
 import { computed, h, nextTick, onMounted, ref, watch } from 'vue'
+import { invoke } from '@tauri-apps/api/core'
 import { promptName, promptMove } from '../composables/prompts'
-import { confirmDanger, uiMessage } from '../composables/ui'
+import { confirmNear } from '../composables/confirmNear'
+import { uiMessage } from '../composables/ui'
 import { useEnvStore, type EnvItem } from '../stores/env'
 import { useTabsStore } from '../stores/tabs'
 import { useTreeStore } from '../stores/tree'
-import { defaultConfig, type NodeDto, type RequestType } from '../types'
+import {
+  defaultConfig,
+  normalizeRequestConfig,
+  type NodeDto,
+  type RequestRecord,
+  type RequestType,
+} from '../types'
 import ImportCurl from './ImportCurl.vue'
 import ImportPostman from './ImportPostman.vue'
 import CollectionHeadersModal from './CollectionHeadersModal.vue'
@@ -114,11 +122,12 @@ function openEnvModal(id: string | null) {
   showEnvModal.value = true
 }
 
-function delEnv(e: EnvItem) {
-  confirmDanger({
+function delEnv(e: EnvItem, ev: MouseEvent) {
+  confirmNear({
     title: '删除环境',
     content: `确定删除环境「${e.name}」？`,
-    onPositiveClick: () => env.remove(e.id),
+    event: ev,
+    onConfirm: () => env.remove(e.id),
   })
 }
 
@@ -179,7 +188,7 @@ function renderSuffix({ option }: { option: TreeOption }) {
   if (o.kind === 'request') {
     return h('div', { class: 'row-tools' }, [
       toolBtn('复制请求', CopyOutline, () => void duplicateRequest(o)),
-      toolBtn('删除请求', TrashOutline, () => deleteNode(o)),
+      toolBtn('删除请求', TrashOutline, (e) => void deleteNode(o, { x: e.clientX, y: e.clientY })),
     ])
   }
   return toolBtn('新建请求', Add, () => void newRequestIn(o, 'http'))
@@ -268,7 +277,7 @@ function onMenuSelect(key: string) {
     case 'move':
       return void moveNode(o)
     case 'delete':
-      return void deleteNode(o)
+      return void deleteNode(o, { x: menuX.value, y: menuY.value })
   }
 }
 
@@ -338,13 +347,16 @@ async function moveNode(o: LitreeNode) {
   message.success('已移动')
 }
 
-function deleteNode(o: LitreeNode) {
+/** 删除树节点：确认卡片锚在触发点旁（零鼠标移动）；空请求免确认直接删 */
+async function deleteNode(o: LitreeNode, at?: { x: number; y: number }) {
   const label = String(o.label ?? '')
+  const anchor = at ?? { x: menuX.value, y: menuY.value }
   if (o.kind === 'collection') {
-    confirmDanger({
+    confirmNear({
       title: '删除集合',
       content: `确定删除集合「${label}」及其全部内容？`,
-      onPositiveClick: async () => {
+      at: anchor,
+      onConfirm: async () => {
         const affected = tabs.tabs
           .filter(t => t.saved.collectionId === o.refId)
           .map(t => t.requestId)
@@ -353,17 +365,38 @@ function deleteNode(o: LitreeNode) {
       },
     })
   } else if (o.kind === 'folder') {
-    confirmDanger({
+    confirmNear({
       title: '删除文件夹',
       content: `「${label}」内的请求将一并删除，确定？`,
-      onPositiveClick: () => tree.deleteFolder(o.refId),
+      at: anchor,
+      onConfirm: () => tree.deleteFolder(o.refId),
     })
   } else {
-    confirmDanger({
+    if (!(await requestHasContent(o.refId))) {
+      await tree.deleteRequest(o.refId)
+      return
+    }
+    confirmNear({
       title: '删除请求',
       content: `确定删除请求「${label}」？`,
-      onPositiveClick: () => tree.deleteRequest(o.refId),
+      at: anchor,
+      onConfirm: () => tree.deleteRequest(o.refId),
     })
+  }
+}
+
+/** 请求有没有值得确认的内容：默认名 + 默认模板配置 + 无凭证 = 空请求 */
+async function requestHasContent(refId: string): Promise<boolean> {
+  try {
+    const rec = await invoke<RequestRecord>('get_request', { id: refId })
+    if (rec.name && rec.name !== '新建请求') return true
+    if (rec.credentialJson) return true
+    return (
+      JSON.stringify(normalizeRequestConfig(rec.configJson)) !==
+      JSON.stringify(normalizeRequestConfig(defaultConfig(rec.type)))
+    )
+  } catch {
+    return true // 读不到按有内容处理，宁可多确认
   }
 }
 
@@ -525,7 +558,7 @@ async function onDrop({
           <n-button quaternary circle size="tiny" class="env-btn" title="编辑" @click.stop="openEnvModal(e.id)">
             <n-icon :size="12"><PencilOutline /></n-icon>
           </n-button>
-          <n-button quaternary circle size="tiny" class="env-btn" title="删除" @click.stop="delEnv(e)">
+          <n-button quaternary circle size="tiny" class="env-btn" title="删除" @click.stop="delEnv(e, $event)">
             <n-icon :size="12"><TrashOutline /></n-icon>
           </n-button>
         </span>

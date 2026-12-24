@@ -14,6 +14,7 @@ import { onBeforeUnmount, onMounted } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import MovePrompt from './components/MovePrompt.vue'
+import ConfirmNearHost from './components/ConfirmNearHost.vue'
 import NamePrompt from './components/NamePrompt.vue'
 import RequestEditor from './components/RequestEditor.vue'
 import SetupHolders from './components/SetupHolders.vue'
@@ -150,6 +151,7 @@ onBeforeUnmount(() => {
         </div>
         <NamePrompt />
         <MovePrompt />
+        <ConfirmNearHost />
       </n-dialog-provider>
     </n-message-provider>
   </n-config-provider>
