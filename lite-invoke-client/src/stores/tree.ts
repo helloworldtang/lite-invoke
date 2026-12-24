@@ -14,6 +14,8 @@ export interface CreateRequestOpts {
   type?: RequestType
   name?: string
   configJson?: unknown
+  /** true = 跳过「选中集合」推断，直接落默认集合（双击 tab 栏空白新建走这个） */
+  preferDefault?: boolean
 }
 
 export const useTreeStore = defineStore('tree', () => {
@@ -107,7 +109,7 @@ export const useTreeStore = defineStore('tree', () => {
     const type = opts?.type ?? 'http'
     const name = opts?.name ?? '新建请求'
     const config = opts?.configJson ?? defaultConfig(type)
-    let target = inferTargetFromSelection()
+    let target = opts?.preferDefault ? null : inferTargetFromSelection()
     if (!target) {
       const def = defaultCollectionId.value
       const cid =

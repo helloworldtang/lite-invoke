@@ -75,11 +75,30 @@ export const useTabsStore = defineStore('tabs', () => {
   const active = computed(() => tabs.value.find(t => t.requestId === activeId.value) ?? null)
 
   /** 显式保存模型：草稿与已保存快照不一致即脏 */
+  /** 差异比较前归一化：剔除全空 KV 行——UI 始终保留一行空行供输入（Postman 式），空行不算修改 */
+  function normalizeConfig(cfg: RequestConfig): unknown {
+    const cloned = structuredClone(cfg) as Record<string, unknown>
+    const stripRows = (rows: unknown): unknown => {
+      if (!Array.isArray(rows)) return rows
+      return rows.filter(r => {
+        const row = r as Record<string, unknown>
+        return Boolean(row.key || row.value || row.description)
+      })
+    }
+    cloned.query = stripRows(cloned.query)
+    cloned.headers = stripRows(cloned.headers)
+    const body = cloned.body as Record<string, unknown> | undefined
+    if (body && typeof body === 'object') {
+      cloned.body = { ...body, urlencoded: stripRows(body.urlencoded), formdata: stripRows(body.formdata) }
+    }
+    return cloned
+  }
+
   function isDirty(t: Tab): boolean {
     return (
       t.draftName !== t.saved.name ||
       t.draftType !== t.saved.type ||
-      JSON.stringify(t.draftConfig) !== JSON.stringify(t.saved.configJson) ||
+      JSON.stringify(normalizeConfig(t.draftConfig)) !== JSON.stringify(normalizeConfig(t.saved.configJson)) ||
       JSON.stringify(t.draftCred) !== JSON.stringify(t.saved.credentialJson)
     )
   }

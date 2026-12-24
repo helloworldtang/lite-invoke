@@ -11,21 +11,21 @@ const tabs = useTabsStore()
 const tree = useTreeStore()
 const showSettings = ref(false)
 
-/** tab 栏「＋」：智能落点新建请求（选中集合 → 默认集合 → 自动建默认集合） */
-async function quickNew() {
+/** tab 栏「＋」/双击空白：新建请求。smart = 选中集合优先；default = 固定落默认集合（双击走这个） */
+async function quickNew(target: 'smart' | 'default' = 'smart') {
   try {
-    const { id } = await tree.createRequestSmart({ type: 'http' })
+    const { id } = await tree.createRequestSmart({ type: 'http', preferDefault: target === 'default' })
     await tabs.open(id)
   } catch (e) {
     uiMessage().error(String(e))
   }
 }
 
-/** 双击 tab 栏空白处 = 新建请求（对标浏览器新建标签页）；双击标签本身不触发 */
+/** 双击 tab 栏空白处 = 新建请求（对标浏览器新建标签页，固定落默认集合）；双击标签本身不触发 */
 function onStripDblclick(e: MouseEvent) {
   const el = e.target as HTMLElement | null
   if (el?.closest('.n-tabs-tab')) return
-  void quickNew()
+  void quickNew('default')
 }
 
 function onClose(id: string | number) {
@@ -67,7 +67,7 @@ function onClose(id: string | number) {
         </n-tab>
       </n-tabs>
       <div v-else class="tabbar-empty" @dblclick="onStripDblclick" />
-      <n-button quaternary size="small" title="新建请求" @click="quickNew">
+      <n-button quaternary size="small" title="新建请求" @click="quickNew()">
         <n-icon :size="15"><Add /></n-icon>
       </n-button>
       <n-button quaternary size="small" title="设置（云端登录等）" @click="showSettings = true">
