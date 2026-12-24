@@ -432,7 +432,25 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
-            let (stream, _) = listener.accept().unwrap();
+            let (mut stream, _) = listener.accept().unwrap();
+            // 先读完请求头再响应：不读就关闭，socket 带未读数据会发 RST（而非 FIN），
+            // 客户端读到一半被重置 → 偶发「解码/传输中断」，测试变环境相关
+            {
+                use std::io::Read as _;
+                let mut acc = Vec::new();
+                let mut byte = [0u8; 1];
+                loop {
+                    match stream.read(&mut byte) {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {
+                            acc.push(byte[0]);
+                            if acc.ends_with(b"\r\n\r\n") {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
             let mut w = std::io::BufWriter::new(stream);
             let _ = w.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n");
             let _ = w.flush();
@@ -441,7 +459,7 @@ mod tests {
                 let _ = w.write_all(frame.as_bytes());
                 let _ = w.flush();
             }
-            // drop(w) 关闭连接
+            // 读完请求头后才关闭：socket 无未读数据，关闭走 FIN，客户端干净收尾
         });
 
         let got: std::sync::Arc<std::sync::Mutex<Vec<(String, std::time::Instant)>>> = Default::default();
@@ -459,6 +477,8 @@ mod tests {
             timeout_ms: 5_000,
             verify_tls: true,
             follow_redirects: true,
+            // 系统代理开着会把 127.0.0.1 也塞进代理（macOS 系统代理被 reqwest 默认拾取），测试必须与代理环境无关
+            proxy_mode: Some("none".into()),
             ..Default::default()
         };
         let mut timing = TimingDto::default();
