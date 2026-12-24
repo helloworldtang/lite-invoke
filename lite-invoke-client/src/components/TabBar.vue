@@ -21,6 +21,13 @@ async function quickNew() {
   }
 }
 
+/** 双击 tab 栏空白处 = 新建请求（对标浏览器新建标签页）；双击标签本身不触发 */
+function onStripDblclick(e: MouseEvent) {
+  const el = e.target as HTMLElement | null
+  if (el?.closest('.n-tabs-tab')) return
+  void quickNew()
+}
+
 function onClose(id: string | number) {
   const requestId = String(id)
   const t = tabs.tabs.find(x => x.requestId === requestId)
@@ -49,6 +56,7 @@ function onClose(id: string | number) {
         closable
         class="tabbar-tabs"
         @close="onClose"
+        @dblclick="onStripDblclick"
         @update:value="(v: string | number) => tabs.activate(String(v))"
       >
         <n-tab v-for="t in tabs.tabs" :key="t.requestId" :name="t.requestId">
@@ -58,7 +66,7 @@ function onClose(id: string | number) {
           </span>
         </n-tab>
       </n-tabs>
-      <div v-else class="tabbar-empty" />
+      <div v-else class="tabbar-empty" @dblclick="onStripDblclick" />
       <n-button quaternary size="small" title="新建请求" @click="quickNew">
         <n-icon :size="15"><Add /></n-icon>
       </n-button>
@@ -81,5 +89,11 @@ function onClose(id: string | number) {
 .tabbar-tabs {
   flex: 1;
   min-width: 0;
+}
+
+/* 无标签时占满整条，双击空白新建才有落点 */
+.tabbar-empty {
+  flex: 1;
+  height: 100%;
 }
 </style>

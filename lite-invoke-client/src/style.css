@@ -869,62 +869,7 @@ body {
   flex: none;
 }
 
-/* ---------- SSE 流式视图 ---------- */
-.sse-list {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  background: #f9f9f9;
-  border-radius: 6px;
-  padding: 8px 10px;
-}
-
-.sse-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 2px 0;
-  border-bottom: 0.5px solid #ededed;
-}
-
-.sse-ts {
-  font-family: var(--pm-font-code);
-  font-size: 10px;
-  color: #a6a6a6;
-  flex: none;
-  padding-top: 2px;
-}
-
-.sse-event-badge {
-  flex: none;
-  font-size: 10px;
-  font-weight: 600;
-  color: #7e57c9;
-  background: #f6f2ff;
-  padding: 1px 6px;
-  border-radius: 9999px;
-  margin-top: 1px;
-}
-
-.sse-data {
-  margin: 0;
-  font-family: var(--pm-font-code);
-  font-size: 11px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  word-break: break-all;
-  color: #303030;
-  flex: 1;
-}
-
-.sse-line-error .sse-data {
-  color: #e14c3b;
-}
-
-.sse-line-done .sse-data {
-  color: #9ca3af;
-}
-
+/* ---------- SSE 流式视图（样式已收进 components/SseTimeline.vue） ---------- */
 /* ---------- Body 工具条（Postman 对齐：modes + Schema/Beautify） ---------- */
 .body-toolbar {
   display: flex;

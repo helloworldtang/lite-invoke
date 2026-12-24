@@ -5,14 +5,16 @@ import { html } from '@codemirror/lang-html'
 import { xml } from '@codemirror/lang-xml'
 import { yaml } from '@codemirror/lang-yaml'
 import { basicSetup, EditorView } from 'codemirror'
-import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
-import { tags } from '@lezer/highlight'
+import { syntaxHighlighting } from '@codemirror/language'
 import { NDropdown, NEmpty, NIcon, NTag } from 'naive-ui'
 import { computed, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { Codemirror } from 'vue-codemirror'
+import SseTimeline from './SseTimeline.vue'
+import { pmHighlight } from '../lib/cmTheme'
+import { parseSseText } from '../lib/sse'
 import { useTabsStore } from '../stores/tabs'
-import type { HistoryEntry, RequestType } from '../types'
+import type { HistoryEntry, RequestType, SseEvent } from '../types'
 
 const props = defineProps<{ requestId: string; reqType: RequestType }>()
 const tabs = useTabsStore()
@@ -21,17 +23,6 @@ const resp = computed(() => tabs.responseOf(props.requestId))
 const sse = computed(() => (props.reqType === 'sse' ? tabs.sseOf(props.requestId) : null))
 const grpc = computed(() => tabs.grpcOf(props.requestId))
 const activePane = ref('body')
-
-function fmtEventTs(ts?: number): string {
-  if (!ts) return ''
-  return new Date(ts).toLocaleTimeString('zh-CN', { hour12: false })
-}
-
-function eventClass(type?: string): string {
-  if (type === 'error') return 'sse-line-error'
-  if (type === 'done') return 'sse-line-done'
-  return ''
-}
 
 /* ---------- 状态色（Postman 规则：2xx 绿 / 3xx 蓝 / 4xx 5xx 红） ---------- */
 function statusColor(status: number | null): string {
@@ -65,6 +56,13 @@ const ctShort = computed(() => {
   const ct = resp.value.dto?.contentType ?? ''
   return ct.split(';')[0].trim()
 })
+
+/* ---------- SSE 响应体：text/event-stream 原文 → 事件时间线（Postman 式） ---------- */
+const isSseBody = computed(() => ctShort.value.includes('event-stream'))
+const sseRawMode = ref(false)
+const httpSseEvents = computed<SseEvent[]>(() =>
+  isSseBody.value ? parseSseText(resp.value.dto?.bodyText ?? '') : [],
+)
 
 /* ---------- 预览（HTML 沙箱渲染 / 图片 data URL） ---------- */
 const isHtmlPreview = computed(() => ctShort.value.includes('html'))
@@ -128,19 +126,7 @@ const prettyBody = computed(() => {
   }
 })
 
-/* 响应体：CodeMirror 只读（行号蓝 + Postman 配色：键红/串蓝/布尔蓝） */
-const pmHighlight = HighlightStyle.define([
-  { tag: tags.propertyName, color: '#d03050' },
-  { tag: tags.string, color: '#2f67cc' },
-  { tag: tags.number, color: '#303030' },
-  { tag: tags.bool, color: '#3a82e6', fontWeight: '600' },
-  { tag: tags.null, color: '#e14c3b' },
-  { tag: tags.keyword, color: '#3a82e6', fontWeight: '600' },
-  { tag: [tags.tagName, tags.angleBracket], color: '#303030' },
-  { tag: tags.attributeName, color: '#d03050' },
-  { tag: tags.attributeValue, color: '#2f67cc' },
-])
-
+/* 响应体：CodeMirror 只读（行号蓝 + Postman 配色见 lib/cmTheme） */
 type RespFormat = 'json' | 'xml' | 'html' | 'yaml' | 'raw' | 'hex' | 'base64'
 const FORMAT_OPTIONS = [
   { label: 'JSON', key: 'json' },
@@ -266,7 +252,7 @@ watch(
       </template>
     </template>
 
-    <!-- SSE 流式视图 -->
+    <!-- SSE 流式视图（Postman 式事件时间线） -->
     <template v-else-if="reqType === 'sse' && sse">
       <div class="resp-meta">
         <span
@@ -282,18 +268,7 @@ watch(
         <span class="resp-toolbar-spacer" />
         <button class="resp-view-btn" @click="sse.events = []">清空</button>
       </div>
-      <div v-if="sse.events.length" class="sse-list">
-        <div
-          v-for="(ev, i) in sse.events"
-          :key="i"
-          class="sse-row"
-          :class="eventClass(ev.type)"
-        >
-          <span class="sse-ts">{{ fmtEventTs(ev.ts) }}</span>
-          <span v-if="ev.event && ev.event !== 'message'" class="sse-event-badge">{{ ev.event }}</span>
-          <pre class="sse-data">{{ ev.data }}</pre>
-        </div>
-      </div>
+      <SseTimeline v-if="sse.events.length" :events="sse.events" />
       <div v-else class="resp-empty">
         {{ sse.opening ? '连接中…' : '点击 Send 建立 SSE 连接（支持 POST + Body 的流式接口）' }}
       </div>
@@ -408,7 +383,16 @@ watch(
 
       <div v-if="activePane === 'body'" class="resp-body-wrap">
         <div class="resp-toolbar">
-          <n-dropdown :options="FORMAT_OPTIONS" size="small" trigger="click" @select="onFormatSelect">
+          <!-- SSE 响应体：默认事件时间线，可切 Raw 看原文 -->
+          <template v-if="isSseBody">
+            <button class="resp-view-btn" :class="{ active: !sseRawMode }" @click="sseRawMode = false">
+              事件流
+            </button>
+            <button class="resp-view-btn" :class="{ active: sseRawMode }" @click="sseRawMode = true">
+              Raw
+            </button>
+          </template>
+          <n-dropdown v-else :options="FORMAT_OPTIONS" size="small" trigger="click" @select="onFormatSelect">
             <button class="resp-view-btn fmt-btn">
               <span class="fmt-brace">{ }</span> {{ activeFormat.toUpperCase() }} ▾
             </button>
@@ -416,7 +400,8 @@ watch(
           <span class="resp-toolbar-spacer" />
           <button class="resp-view-btn" @click="copyBody">复制</button>
         </div>
-        <div class="resp-body-cm">
+        <SseTimeline v-if="isSseBody && !sseRawMode" :events="httpSseEvents" />
+        <div v-else class="resp-body-cm">
           <Codemirror
             :model-value="displayBody"
             :extensions="bodyExtensions"
