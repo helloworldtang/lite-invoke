@@ -730,6 +730,8 @@ pub async fn send_http_request(
     cancels: State<'_, Cancels>,
     request_id: String,
     spec: SendSpec,
+    // 响应为 text/event-stream 时逐事件实时推送（前端 SSE 时间线）；普通响应后端自动忽略
+    channel: tauri::ipc::Channel<serde_json::Value>,
 ) -> CmdResult<ResponseDto> {
     // 凭证解析（同步快查，锁不跨 await）：方案 A + host 匹配
     let final_url = crate::http_client::build_url(&spec.url, &spec.query).unwrap_or_else(|_| spec.url.clone());
@@ -770,7 +772,7 @@ pub async fn send_http_request(
     let start = std::time::Instant::now();
     let mut timing = crate::http_client::TimingDto::default();
     let outcome = tokio::select! {
-        r = perform(&spec, &inj_headers, inj_cookie.as_deref(), &mut timing) => r,
+        r = perform(&spec, &inj_headers, inj_cookie.as_deref(), &mut timing, Some(&channel)) => r,
         _ = token.cancelled() => Err(AppError::Other("__cancelled__".into())),
     };
     let time_ms = start.elapsed().as_millis() as u64;
@@ -809,6 +811,15 @@ pub async fn send_http_request(
 
     record_history(&db, &request_id, &spec, &dto);
     Ok(dto)
+}
+
+/// 前端「另存响应」：路径来自系统保存对话框（dialog.save），内容由前端给定
+#[tauri::command]
+pub fn save_text_file(path: String, contents: String) -> CmdResult<u64> {
+    let bytes = contents.into_bytes();
+    let n = bytes.len() as u64;
+    std::fs::write(&path, bytes).map_err(|e| AppError::Other(format!("写入文件失败（{path}）：{e}")))?;
+    Ok(n)
 }
 
 /// 请求是凭证源时，从 2xx 响应提取 token/cookie 更新凭证库（AES-GCM 加密落库）

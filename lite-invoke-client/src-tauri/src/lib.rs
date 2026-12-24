@@ -55,6 +55,7 @@ pub fn run() {
             commands::quit_app,
             commands::send_http_request,
             commands::cancel_http_request,
+            commands::save_text_file,
             commands::get_history,
             commands::build_curl_command,
             commands::sse_start,

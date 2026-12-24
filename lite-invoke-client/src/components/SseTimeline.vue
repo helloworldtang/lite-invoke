@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ArrowDown, ChevronDown, SearchOutline } from '@vicons/ionicons5'
+import { ArrowDown, ChevronDown, InformationCircle, SearchOutline } from '@vicons/ionicons5'
 import { json } from '@codemirror/lang-json'
 import { basicSetup, EditorView } from 'codemirror'
+import { openSearchPanel } from '@codemirror/search'
 import { syntaxHighlighting } from '@codemirror/language'
 import { NDropdown, NIcon } from 'naive-ui'
 import { computed, ref } from 'vue'
@@ -77,6 +78,18 @@ function copyDetail() {
   void window.navigator.clipboard.writeText(prettyDetail.value)
 }
 
+/* ---------- 详情查看器内查找（Postman：放大镜 / ⌘F） ---------- */
+/* view 存 unknown：vue-codemirror 的 ready payload 是打包的结构化类型，与 @codemirror/search 的类不名义兼容 */
+let detailView: unknown = null
+
+function onDetailReady(payload: { view: unknown }) {
+  detailView = payload.view
+}
+
+function openDetailSearch() {
+  if (detailView) openSearchPanel(detailView as Parameters<typeof openSearchPanel>[0])
+}
+
 /* ---------- 行内展示 ---------- */
 /** 预览压成单行并截断，行数多时保持 DOM 轻量 */
 function previewOf(ev: SseEvent): string {
@@ -120,6 +133,25 @@ function badgeStyleOf(ev: SseEvent): { color: string; background: string } {
   for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0
   return BADGE_COLORS[h % BADGE_COLORS.length]
 }
+
+/* ---------- 行 ⓘ 元信息（Postman：带 id 的事件悬停可看详情） ---------- */
+function fmtBytes(n: number): string {
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  return `${(n / 1024 / 1024).toFixed(2)} MB`
+}
+
+function metaTitleOf(ev: SseEvent): string {
+  const size = new TextEncoder().encode(ev.data ?? '').length
+  return [
+    `事件 ${ev.event || 'message'}`,
+    ev.id ? `id ${ev.id}` : '',
+    `大小 ${fmtBytes(size)}`,
+    ev.ts ? `接收于 ${fmtTs(ev.ts)}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
 </script>
 
 <template>
@@ -149,6 +181,14 @@ function badgeStyleOf(ev: SseEvent): { color: string; background: string } {
           {{ badgeOf(props.events[i]) }}
         </span>
         <span class="sse-tl-preview">{{ previewOf(props.events[i]) }}</span>
+        <n-icon
+          v-if="props.events[i].id"
+          class="sse-tl-info"
+          :size="12"
+          :title="metaTitleOf(props.events[i])"
+        >
+          <InformationCircle />
+        </n-icon>
         <span class="sse-tl-ts">{{ fmtTs(props.events[i].ts) }}</span>
         <n-icon :size="12" class="sse-tl-chev" :class="{ open: selected === i }"><ChevronDown /></n-icon>
       </div>
@@ -169,10 +209,18 @@ function badgeStyleOf(ev: SseEvent): { color: string; background: string } {
           <button class="sse-tl-btn fmt">{{ detailFormat.toUpperCase() }} ▾</button>
         </n-dropdown>
         <span class="sse-tl-spacer" />
+        <button class="sse-tl-btn" title="在事件内容里查找（⌘F）" @click="openDetailSearch">
+          <n-icon :size="13"><SearchOutline /></n-icon>
+        </button>
         <button class="sse-tl-btn" @click="copyDetail">复制</button>
       </div>
       <div class="sse-tl-detail">
-        <Codemirror :model-value="prettyDetail" :extensions="detailExts" :style="{ height: '100%' }" />
+        <Codemirror
+          :model-value="prettyDetail"
+          :extensions="detailExts"
+          :style="{ height: '100%' }"
+          @ready="onDetailReady"
+        />
       </div>
     </template>
   </div>
@@ -290,6 +338,18 @@ function badgeStyleOf(ev: SseEvent): { color: string; background: string } {
   font-family: var(--pm-font-code);
   font-size: 10px;
   color: #a6a6a6;
+}
+
+/* ⓘ 悬停浮现（Postman：带 id 的事件行悬停出元信息入口） */
+.sse-tl-info {
+  flex: none;
+  color: #9ca3af;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.sse-tl-row:hover .sse-tl-info {
+  opacity: 1;
 }
 
 .sse-tl-chev {

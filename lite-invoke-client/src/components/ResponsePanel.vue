@@ -13,6 +13,7 @@ import { Codemirror } from 'vue-codemirror'
 import SseTimeline from './SseTimeline.vue'
 import { pmHighlight } from '../lib/cmTheme'
 import { parseSseText } from '../lib/sse'
+import { uiMessage } from '../composables/ui'
 import { useTabsStore } from '../stores/tabs'
 import type { HistoryEntry, RequestType, SseEvent } from '../types'
 
@@ -198,6 +199,23 @@ function onFormatSelect(key: string) {
 /* ---------- 历史 ---------- */
 function copyBody() {
   void window.navigator.clipboard.writeText(displayBody.value)
+}
+
+/** 另存响应（Postman Save Response；SSE 场景存原始流文本），文件名取 URL 末段 */
+async function saveBody(): Promise<void> {
+  const dto = resp.value.dto
+  if (!dto) return
+  try {
+    const { save } = await import('@tauri-apps/plugin-dialog')
+    const url = String(tabs.tabs.find(x => x.requestId === props.requestId)?.draftConfig.url ?? '')
+    const seg = url.split('?')[0].split('/').filter(Boolean).pop() ?? ''
+    const path = await save({ defaultPath: `${seg || 'response'}.txt` })
+    if (!path) return
+    await invoke('save_text_file', { path, contents: dto.bodyText })
+    uiMessage().success(`已保存：${path}`)
+  } catch (e) {
+    uiMessage().error(String(e))
+  }
 }
 
 function copyGrpc() {
@@ -424,6 +442,7 @@ watch(
             </button>
           </n-dropdown>
           <span class="resp-toolbar-spacer" />
+          <button v-if="resp.dto?.bodyText" class="resp-view-btn" @click="saveBody">保存</button>
           <button class="resp-view-btn" @click="copyBody">复制</button>
         </div>
         <SseTimeline v-if="showSseBody && !sseRawMode" :events="httpSseEvents" />

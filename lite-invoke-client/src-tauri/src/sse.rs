@@ -142,7 +142,7 @@ pub async fn sse_start(
     let _ = channel.send(json!({ "type": "done", "reason": "server-closed" }));
 }
 
-fn now_ms_u64() -> u64 {
+pub(crate) fn now_ms_u64() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -151,14 +151,18 @@ fn now_ms_u64() -> u64 {
 
 /// 事件帧以空行（\n\n / \r\n\r\n / 混合）结尾，返回含分隔符的结束位置
 fn find_frame_end(buf: &str) -> Option<usize> {
-    let bytes = buf.as_bytes();
+    find_frame_end_bytes(buf.as_bytes())
+}
+
+/// 字节级帧定位（http_client 流式读用）：帧边界必是 ASCII \n，多字节字符不会跨帧被切
+pub(crate) fn find_frame_end_bytes(buf: &[u8]) -> Option<usize> {
     let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'\n' {
-            if i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+    while i < buf.len() {
+        if buf[i] == b'\n' {
+            if i + 1 < buf.len() && buf[i + 1] == b'\n' {
                 return Some(i + 2);
             }
-            if i + 2 < bytes.len() && bytes[i + 1] == b'\r' && bytes[i + 2] == b'\n' {
+            if i + 2 < buf.len() && buf[i + 1] == b'\r' && buf[i + 2] == b'\n' {
                 return Some(i + 3);
             }
         }
@@ -167,7 +171,31 @@ fn find_frame_end(buf: &str) -> Option<usize> {
     None
 }
 
-type Frame = (Option<String>, Option<String>, String);
+/// 从字节缓冲取出所有完整帧并解析（http_client 流式读用）；取完后缓冲只留不完整尾部。
+/// 按整帧 from_utf8_lossy：帧边界对齐字节流，多字节字符不会被 chunk 边界切坏。
+pub(crate) fn drain_frames(buf: &mut Vec<u8>) -> Vec<Frame> {
+    let mut out = Vec::new();
+    while let Some(pos) = find_frame_end_bytes(buf) {
+        let frame: Vec<u8> = buf.drain(..pos).collect();
+        if let Some(f) = parse_frame(&String::from_utf8_lossy(&frame)) {
+            out.push(f);
+        }
+    }
+    out
+}
+
+/// 流结束时的残余不完整帧（服务端未以空行结尾就关闭）：有内容则解析，全空白不算
+pub(crate) fn final_frame(buf: &mut Vec<u8>) -> Option<Frame> {
+    if buf.iter().all(|b| b.is_ascii_whitespace()) {
+        buf.clear();
+        return None;
+    }
+    let frame = String::from_utf8_lossy(buf).into_owned();
+    buf.clear();
+    parse_frame(&frame)
+}
+
+pub(crate) type Frame = (Option<String>, Option<String>, String);
 
 fn parse_field_value(line: &str) -> (&str, &str) {
     match line.split_once(':') {
@@ -202,3 +230,49 @@ fn parse_frame(frame: &str) -> Option<Frame> {
 
 #[allow(dead_code)]
 fn _unused(_: AppError) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 跨chunk切分也能提完整帧_含多字节字符() {
+        let mut buf: Vec<u8> = Vec::new();
+        // 中文字符被 chunk 边界拦腰切开
+        let full = "event: delta\ndata: {\"v\":\"数据中文\"}\n\n".as_bytes();
+        let (a, b) = full.split_at(full.len() - 8); // 切在"数"字中间
+        buf.extend_from_slice(a);
+        assert!(drain_frames(&mut buf).is_empty());
+        buf.extend_from_slice(b);
+        let frames = drain_frames(&mut buf);
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].0.as_deref(), Some("delta"));
+        assert_eq!(frames[0].2, "{\"v\":\"数据中文\"}");
+        assert!(buf.is_empty());
+    }
+
+    #[test]
+    fn 混合换行的帧边界() {
+        let mut buf = "data: 1\r\n\r\ndata: 2\n\ndata: 3\r\n\n".as_bytes().to_vec();
+        let frames = drain_frames(&mut buf);
+        assert_eq!(frames.len(), 3);
+        assert_eq!(frames[2].2, "3");
+        assert!(buf.is_empty());
+    }
+
+    #[test]
+    fn 注释帧不产出_残余帧可取回() {
+        let mut buf = ": ping\nretry: 5\ndata: x\n\nevent: tail\ndata: 末尾无空行"
+            .as_bytes()
+            .to_vec();
+        let frames = drain_frames(&mut buf);
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].2, "x");
+        let tail = final_frame(&mut buf);
+        assert_eq!(tail.unwrap().2, "末尾无空行");
+        // 全空白的残余不算帧
+        let mut empty = b"\r\n  \n".to_vec();
+        assert!(final_frame(&mut empty).is_none());
+        assert!(empty.is_empty());
+    }
+}

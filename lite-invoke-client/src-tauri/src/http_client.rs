@@ -162,12 +162,15 @@ fn mime_by_ext(path: &str) -> Option<&'static str> {
 }
 
 /// 执行发送；返回不含耗时的响应体（耗时在外层统一测）。
-/// inject_headers / inject_cookie 由凭证引擎解析后传入（手动头优先由调用方过滤）
+/// inject_headers / inject_cookie 由凭证引擎解析后传入（手动头优先由调用方过滤）。
+/// sse_channel：Some 且响应 content-type 为 text/event-stream 时，逐事件实时推流（Postman 式时间线），
+/// 最终仍返回完整 DTO（body_text 为整段原文，历史/大小/耗时不变）。
 pub async fn perform(
     spec: &SendSpec,
     inject_headers: &[(String, String)],
     inject_cookie: Option<&str>,
     timing: &mut TimingDto,
+    sse_channel: Option<&tauri::ipc::Channel<serde_json::Value>>,
 ) -> Result<ResponseDto, AppError> {
     let t_prepare = std::time::Instant::now();
     let method = reqwest::Method::from_bytes(spec.method.trim().as_bytes())
@@ -296,13 +299,67 @@ pub async fn perform(
     let mut buf: Vec<u8> = Vec::new();
     let mut truncated = false;
     let mut resp = resp;
-    while let Some(chunk) = resp.chunk().await.map_err(map_send_err)? {
+
+    // SSE 响应：边读边解帧推流（前端时间线实时出），原文照常进 buf 供 Raw/历史
+    let sse_ch = sse_channel.filter(|_| content_type.contains("text/event-stream"));
+    if let Some(ch) = sse_ch {
+        let _ = ch.send(serde_json::json!({
+            "type": "open",
+            "status": status.as_u16(),
+            "message": format!("已连接（HTTP {}）", status.as_u16()),
+        }));
+    }
+    let mut sse_buf: Vec<u8> = Vec::new();
+    let mut sse_paused = false; // 缓冲异常后停止推流，但继续读满响应体
+
+    while let Some(chunk) = match resp.chunk().await {
+        Ok(c) => c,
+        Err(e) => {
+            let msg = map_send_err(e);
+            if let Some(ch) = sse_ch {
+                let _ = ch.send(serde_json::json!({ "type": "error", "message": msg.to_string() }));
+                let _ = ch.send(serde_json::json!({ "type": "done", "reason": "read-error" }));
+            }
+            return Err(msg);
+        }
+    } {
+        if let (Some(ch), false) = (sse_ch, sse_paused) {
+            sse_buf.extend_from_slice(&chunk);
+            for (event, id, data) in crate::sse::drain_frames(&mut sse_buf) {
+                let _ = ch.send(serde_json::json!({
+                    "type": "event", "event": event, "id": id, "data": data,
+                    "ts": crate::sse::now_ms_u64(),
+                }));
+            }
+            if sse_buf.len() > 1_000_000 {
+                let _ = ch.send(serde_json::json!({
+                    "type": "error",
+                    "message": "接收缓冲异常（无空行分隔的过量数据），停止推流",
+                }));
+                let _ = ch.send(serde_json::json!({ "type": "done", "reason": "buffer-overflow" }));
+                sse_paused = true;
+            }
+        }
         if buf.len() + chunk.len() > BODY_CAP {
             buf.extend_from_slice(&chunk[..BODY_CAP.saturating_sub(buf.len())]);
             truncated = true;
             break;
         }
         buf.extend_from_slice(&chunk);
+    }
+
+    if let Some(ch) = sse_ch {
+        // 服务端未以空行结尾就断开：残余帧补发
+        if let Some((event, id, data)) = crate::sse::final_frame(&mut sse_buf) {
+            let _ = ch.send(serde_json::json!({
+                "type": "event", "event": event, "id": id, "data": data,
+                "ts": crate::sse::now_ms_u64(),
+            }));
+        }
+        let _ = ch.send(serde_json::json!({
+            "type": "done",
+            "reason": if truncated { "size-cap" } else { "server-closed" },
+        }));
     }
 
     let body_base64 = if content_type.starts_with("image/") && !buf.is_empty() {
@@ -359,5 +416,87 @@ async fn probe_connect(url: &str) -> (Option<u64>, Option<u64>) {
     match tokio::net::TcpStream::connect(addr).await {
         Ok(_) => (Some(dns), Some(tcp0.elapsed().as_millis() as u64)),
         Err(_) => (Some(dns), None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::io::Write;
+
+    /// SSE 响应逐事件实时推送（HTTP 打到 event-stream 端点 = Postman 时间线的数据源）：
+    /// 本地起一个分批写入的 SSE 服务，断言事件按序到达、带时间戳、分批（非收完才出）。
+    #[test]
+    fn sse流式响应逐事件推送_带时间戳() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut w = std::io::BufWriter::new(stream);
+            let _ = w.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n");
+            let _ = w.flush();
+            for frame in ["event: a\ndata: one\n\n", "data: 2\n\n", "event: b\ndata: 中文\n\n"] {
+                std::thread::sleep(std::time::Duration::from_millis(60));
+                let _ = w.write_all(frame.as_bytes());
+                let _ = w.flush();
+            }
+            // drop(w) 关闭连接
+        });
+
+        let got: std::sync::Arc<std::sync::Mutex<Vec<(String, std::time::Instant)>>> = Default::default();
+        let got_in = got.clone();
+        let channel = tauri::ipc::Channel::<serde_json::Value>::new(move |body| {
+            if let tauri::ipc::InvokeResponseBody::Json(s) = body {
+                got_in.lock().unwrap().push((s, std::time::Instant::now()));
+            }
+            Ok(())
+        });
+
+        let spec = SendSpec {
+            method: "GET".into(),
+            url: format!("http://127.0.0.1:{port}/"),
+            timeout_ms: 5_000,
+            verify_tls: true,
+            follow_redirects: true,
+            ..Default::default()
+        };
+        let mut timing = TimingDto::default();
+        let dto = tauri::async_runtime::block_on(perform(&spec, &[], None, &mut timing, Some(&channel)))
+            .expect("perform 应成功");
+
+        let msgs: Vec<(String, std::time::Instant)> = got.lock().unwrap().clone();
+        let types: Vec<String> = msgs
+            .iter()
+            .filter_map(|(s, _)| serde_json::from_str::<serde_json::Value>(s).ok())
+            .filter_map(|v| v.get("type").and_then(|t| t.as_str().map(String::from)))
+            .collect();
+        // open → 3 条事件 → done，顺序正确
+        assert_eq!(types, ["open", "event", "event", "event", "done"]);
+
+        // 逐条带时间戳且随流推进（分批到达，非收完才出：首末间隔 > 100ms）
+        let times: Vec<std::time::Instant> = msgs.iter().map(|(_, t)| *t).collect();
+        assert!(times.last().unwrap().duration_since(*times.first().unwrap()) >= std::time::Duration::from_millis(100));
+
+        let datas: Vec<String> = msgs
+            .iter()
+            .filter_map(|(s, _)| serde_json::from_str::<serde_json::Value>(s).ok())
+            .filter_map(|v| {
+                v.get("data")
+                    .and_then(|d| d.as_str().map(String::from))
+            })
+            .collect();
+        assert_eq!(datas, ["one", "2", "中文"]);
+
+        // 最终 DTO 完整：原文齐、时间戳在事件上
+        assert!(dto.body_text.contains("data: one"));
+        assert!(dto.body_text.contains("data: 中文"));
+        assert!(dto.content_type.contains("text/event-stream"));
+        for (s, _) in msgs.iter() {
+            let v: serde_json::Value = serde_json::from_str(s).unwrap();
+            if v["type"] == "event" && v.get("data").and_then(|d| d.as_str()) != Some("one") {
+                assert!(v.get("ts").and_then(|t| t.as_u64()).unwrap_or(0) > 0);
+            }
+        }
     }
 }
