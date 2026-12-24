@@ -71,13 +71,20 @@ const tree = useTreeStore()
 const showCurlImport = ref(false)
 const showPostmanImport = ref(false)
 
-async function quickNew() {
+/** 「新建请求」按钮 / 双击空白：smart = 选中集合优先；default = 固定落默认集合（双击走这个） */
+async function quickNew(target: 'smart' | 'default' = 'smart') {
   try {
-    const { id } = await tree.createRequestSmart({ type: 'http' })
+    const { id } = await tree.createRequestSmart({ type: 'http', preferDefault: target === 'default' })
     await tabs.open(id)
   } catch (e) {
     uiMessage().error(String(e))
   }
+}
+
+/** 双击欢迎页空白 = 新建请求（与 tab 栏双击同款，落默认集合）；双击按钮不触发 */
+function onEmptyDblclick(e: MouseEvent) {
+  if ((e.target as HTMLElement | null)?.closest('.n-button')) return
+  void quickNew('default')
 }
 const message = uiMessage()
 
@@ -890,7 +897,7 @@ async function onSaveAs() {
         </template>
       </n-split>
     </template>
-    <div v-else class="editor-empty">
+    <div v-else class="editor-empty" @dblclick="onEmptyDblclick">
       <div class="welcome">
         <div class="welcome-mark">
           <n-icon :size="26"><PulseOutline /></n-icon>
@@ -905,7 +912,7 @@ async function onSaveAs() {
           <n-button @click="showCurlImport = true">导入 curl</n-button>
           <n-button @click="showPostmanImport = true">导入 Postman</n-button>
         </div>
-        <div class="welcome-hint">双击顶部标签栏空白可快速新建 · 数据存本机</div>
+        <div class="welcome-hint">双击标签栏或任意空白区域可快速新建 · 数据存本机</div>
       </div>
       <ImportCurl v-model:show="showCurlImport" />
       <ImportPostman v-model:show="showPostmanImport" />
