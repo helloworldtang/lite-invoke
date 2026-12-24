@@ -57,11 +57,24 @@ const ctShort = computed(() => {
   return ct.split(';')[0].trim()
 })
 
-/* ---------- SSE 响应体：text/event-stream 原文 → 事件时间线（Postman 式） ---------- */
+/* ---------- SSE 响应体：text/event-stream → 事件时间线（Postman 式） ----------
+ * 流式事件优先（后端逐条推送，带时间戳）；无流事件时解析响应原文兜底（历史回看等场景） */
+const liveSse = computed(() => (props.reqType === 'http' ? tabs.sseOf(props.requestId) : null))
 const isSseBody = computed(() => ctShort.value.includes('event-stream'))
 const sseRawMode = ref(false)
-const httpSseEvents = computed<SseEvent[]>(() =>
-  isSseBody.value ? parseSseText(resp.value.dto?.bodyText ?? '') : [],
+const httpSseEvents = computed<SseEvent[]>(() => {
+  const streamed = liveSse.value?.events ?? []
+  if (streamed.length) return streamed
+  return isSseBody.value ? parseSseText(resp.value.dto?.bodyText ?? '') : []
+})
+const showSseBody = computed(() => httpSseEvents.value.length > 0 || isSseBody.value)
+
+// 重新发送后回到事件流视图（Raw 只是当次查看偏好）
+watch(
+  () => [props.requestId, resp.value.dto],
+  () => {
+    sseRawMode.value = false
+  },
 )
 
 /* ---------- 预览（HTML 沙箱渲染 / 图片 data URL） ---------- */
@@ -276,7 +289,15 @@ watch(
 
     <!-- HTTP 响应视图 -->
     <template v-else-if="resp.loading">
-      <div class="resp-empty">
+      <!-- SSE 端点：流进行中时间线实时逐条出（Postman 同款） -->
+      <template v-if="liveSse && liveSse.events.length">
+        <div class="resp-meta">
+          <span class="resp-status" style="color: #d97706; background: #d977061a">接收中…</span>
+          <span class="resp-meta-item">已收 {{ liveSse.events.length }} 条</span>
+        </div>
+        <SseTimeline :events="liveSse.events" />
+      </template>
+      <div v-else class="resp-empty">
         <span class="loading-dot" /> 发送中…（长按 Send 可取消）
       </div>
     </template>
@@ -383,12 +404,17 @@ watch(
 
       <div v-if="activePane === 'body'" class="resp-body-wrap">
         <div class="resp-toolbar">
-          <!-- SSE 响应体：默认事件时间线，可切 Raw 看原文 -->
-          <template v-if="isSseBody">
+          <!-- SSE 响应体：默认事件时间线，可切 Raw 看原文（取消等无原文场景只留时间线） -->
+          <template v-if="showSseBody">
             <button class="resp-view-btn" :class="{ active: !sseRawMode }" @click="sseRawMode = false">
               事件流
             </button>
-            <button class="resp-view-btn" :class="{ active: sseRawMode }" @click="sseRawMode = true">
+            <button
+              v-if="resp.dto?.bodyText"
+              class="resp-view-btn"
+              :class="{ active: sseRawMode }"
+              @click="sseRawMode = true"
+            >
               Raw
             </button>
           </template>
@@ -400,7 +426,7 @@ watch(
           <span class="resp-toolbar-spacer" />
           <button class="resp-view-btn" @click="copyBody">复制</button>
         </div>
-        <SseTimeline v-if="isSseBody && !sseRawMode" :events="httpSseEvents" />
+        <SseTimeline v-if="showSseBody && !sseRawMode" :events="httpSseEvents" />
         <div v-else class="resp-body-cm">
           <Codemirror
             :model-value="displayBody"

@@ -254,6 +254,8 @@ export interface SseEvent {
   type: 'open' | 'event' | 'error' | 'done'
   status?: number | null
   message?: string
+  /** done 事件的结束原因（server-closed / cancelled / size-cap 等） */
+  reason?: string
   event?: string | null
   id?: string | null
   data?: string

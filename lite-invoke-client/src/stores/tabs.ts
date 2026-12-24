@@ -208,10 +208,15 @@ export const useTabsStore = defineStore('tabs', () => {
     // 环境变量 {{key}} 替换（含集合头与请求头）
     applyEnvSubstitution(spec)
     responses.value[t.requestId] = { loading: true, dto: responses.value[t.requestId]?.dto ?? null }
+    // 响应可能是 text/event-stream：挂同一 SSE 通道，时间线实时逐条出（后端按 content-type 判定，普通响应不推）
+    sseMap.value[t.requestId] = { connected: false, opening: false, events: [] }
+    const channel = new Channel<SseEvent>()
+    channel.onmessage = (msg: SseEvent) => pushSseMsg(t.requestId, msg, false)
     try {
       const dto = await invoke<ResponseDto>('send_http_request', {
         requestId: t.requestId,
         spec,
+        channel,
       })
       responses.value[t.requestId] = { loading: false, dto }
       stats.recordSend(true)
@@ -219,6 +224,13 @@ export const useTabsStore = defineStore('tabs', () => {
       responses.value[t.requestId] = { loading: false, dto: null }
       stats.recordSend(false)
       throw e
+    } finally {
+      // 取消等路径后端不发 done：统一收尾连接态（已收事件保留，时间线可看已到部分）
+      const s = sseMap.value[t.requestId]
+      if (s) {
+        s.connected = false
+        s.opening = false
+      }
     }
   }
 
@@ -235,46 +247,52 @@ export const useTabsStore = defineStore('tabs', () => {
     return sseMap.value[id] ?? { connected: false, opening: false, events: [] }
   }
 
+  /**
+   * SSE 通道消息统一入栈：open → 横幅行 + 置连接态；event / error / done 各自落行。
+   * SSE 请求类型与 HTTP 打到 event-stream 端点共用；countStat 区分是否计发送统计（HTTP 在 sendActive 已计）。
+   */
+  function pushSseMsg(id: string, msg: SseEvent, countStat: boolean): void {
+    const s = sseMap.value[id]
+    if (!s) return
+    if (msg.type === 'open') {
+      s.opening = false
+      s.connected = true
+      if (countStat) stats.recordSend(true)
+      s.events.push({ type: 'event', data: `— ${msg.message ?? '已连接'}`, ts: Date.now() })
+    } else if (msg.type === 'event') {
+      s.events.push({
+        type: 'event',
+        event: msg.event ?? null,
+        id: msg.id ?? null,
+        data: msg.data ?? '',
+        ts: msg.ts ?? Date.now(),
+      })
+      if (s.events.length > 2000) s.events.splice(0, s.events.length - 2000)
+    } else if (msg.type === 'error') {
+      // 连接阶段失败计一次失败；已连上后的流内错误不算新的一次发送
+      if (countStat && s.opening) stats.recordSend(false)
+      s.opening = false
+      s.connected = false
+      s.events.push({ type: 'error', data: msg.message ?? '', ts: Date.now() })
+    } else if (msg.type === 'done') {
+      s.opening = false
+      s.connected = false
+      s.doneReason = msg.message
+      s.events.push({
+        type: 'done',
+        data: `— 连接结束（${msg.reason ?? msg.data ?? msg.message ?? ''}）`,
+        ts: Date.now(),
+      })
+    }
+  }
+
   async function startSseActive(): Promise<void> {
     const t = active.value
     if (!t || t.draftType !== 'sse') return
     const spec = buildSendSpec(t.draftConfig)
     if (!spec.url.trim()) return
     const channel = new Channel<SseEvent>()
-    channel.onmessage = (msg: SseEvent) => {
-      const s = sseMap.value[t.requestId]
-      if (!s) return
-      if (msg.type === 'open') {
-        s.opening = false
-        s.connected = true
-        stats.recordSend(true)
-        s.events.push({ type: 'event', data: `— ${msg.message ?? '已连接'}`, ts: Date.now() })
-      } else if (msg.type === 'event') {
-        s.events.push({
-          type: 'event',
-          event: msg.event ?? null,
-          id: msg.id ?? null,
-          data: msg.data ?? '',
-          ts: msg.ts ?? Date.now(),
-        })
-        if (s.events.length > 2000) s.events.splice(0, s.events.length - 2000)
-      } else if (msg.type === 'error') {
-        // 连接阶段失败计一次失败；已连上后的流内错误不算新的一次发送
-        if (s.opening) stats.recordSend(false)
-        s.opening = false
-        s.connected = false
-        s.events.push({ type: 'error', data: msg.message ?? '', ts: Date.now() })
-      } else if (msg.type === 'done') {
-        s.opening = false
-        s.connected = false
-        s.doneReason = msg.message
-        s.events.push({
-          type: 'done',
-          data: `— 连接结束（${msg.data ?? msg.message ?? ''}）`,
-          ts: Date.now(),
-        })
-      }
-    }
+    channel.onmessage = (msg: SseEvent) => pushSseMsg(t.requestId, msg, true)
     sseMap.value[t.requestId] = { connected: false, opening: true, events: [] }
     try {
       await invoke('sse_start', { requestId: t.requestId, spec, channel })
