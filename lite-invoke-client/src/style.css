@@ -194,13 +194,8 @@ body {
 .env-row:hover {
   background: #f5f5f5;
 }
-.env-row.active {
-  background: #fff0ea;
-}
-.env-row.active .env-name {
-  color: #d03e0a;
-  font-weight: 600;
-}
+/* 启用中的环境：只用橙点做状态指示（橙点 + title 提示），不做选中底色——
+   全橙底看起来像焦点/选中落在这里，实际它只是「当前生效」标记 */
 .env-dot {
   width: 6px;
   height: 6px;
@@ -210,6 +205,9 @@ body {
 }
 .env-row.active .env-dot {
   background: #ff6c37;
+}
+.env-row.active .env-name {
+  font-weight: 600;
 }
 .env-name {
   flex: 1;
