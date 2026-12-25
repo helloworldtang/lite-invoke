@@ -507,6 +507,7 @@ async function onDrop({
       <n-tree
         v-if="tree.collections.length > 0"
         block-line
+        ellipsis
         :indent="20"
         :data="data"
         :pattern="tree.pattern"

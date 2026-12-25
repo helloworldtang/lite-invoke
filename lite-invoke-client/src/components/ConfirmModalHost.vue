@@ -4,7 +4,7 @@ import { NCheckbox, NIcon, NTooltip } from 'naive-ui'
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { confirmModalState, resolveConfirmModal } from '../composables/confirmModal'
 
-/* Postman 式确认弹窗宿主：大字号、深色正文、36px 按钮；入场只动透明度，不动 transform（不留合成层） */
+/* Postman 式确认弹窗宿主：标题 14px 粗、正文 13px 深色（加粗名字）、26px 按钮；入场只动透明度，不动 transform（不留合成层） */
 const state = confirmModalState()
 
 const leftActions = computed(() => state.value?.actions.filter(a => a.side === 'left') ?? [])
@@ -29,7 +29,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <div class="cfm-head">
           <span class="cfm-title">{{ state.title }}</span>
           <button class="cfm-close" title="关闭" @click="cancel">
-            <n-icon :size="18"><CloseOutline /></n-icon>
+            <n-icon :size="16"><CloseOutline /></n-icon>
           </button>
         </div>
         <div class="cfm-body">
@@ -83,12 +83,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 }
 
 .cfm-card {
-  width: 460px;
+  width: 440px;
   max-width: calc(100vw - 48px);
   background: #ffffff;
   border-radius: var(--pm-radius-l);
   box-shadow: var(--pm-shadow-pop);
-  padding: 20px 24px 24px;
+  padding: 16px 20px 20px;
   color: var(--pm-grey-90);
   animation: cfm-card-in 0.18s ease-out;
 }
@@ -113,7 +113,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 }
 
 .cfm-title {
-  font-size: 18px;
+  font-size: 14px;
   font-weight: 700;
   line-height: 1.3;
   color: var(--pm-grey-90);
@@ -134,9 +134,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 }
 
 .cfm-body {
-  margin-top: 14px;
-  font-size: 16px;
-  line-height: 1.5;
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.6;
   color: var(--pm-grey-90);
   word-break: break-word;
 }
@@ -146,11 +146,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 }
 
 .cfm-dontask {
-  margin-top: 16px;
+  margin-top: 12px;
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 14px;
+  font-size: 13px;
+}
+
+.cfm-dontask :deep(.n-checkbox__label) {
+  font-size: 13px;
 }
 
 .cfm-hint {
@@ -158,7 +162,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 }
 
 .cfm-actions {
-  margin-top: 20px;
+  margin-top: 16px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -169,13 +173,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 }
 
 .cfm-btn {
-  height: 36px;
-  padding: 0 16px;
+  height: 26px;
+  padding: 0 14px;
   border-radius: var(--pm-radius-s);
   border: 1px solid #dcdfe4;
   background: #ffffff;
   color: var(--pm-grey-90);
-  font-size: 16px;
+  font-size: 13px;
   font-weight: 500;
   font-family: inherit;
   cursor: pointer;

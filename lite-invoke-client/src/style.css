@@ -291,11 +291,6 @@ body {
   overflow: visible;
 }
 
-.sidebar-tree .n-tree-node-content .n-tree-node-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
 .sidebar-foot {
   padding-top: 2px;
