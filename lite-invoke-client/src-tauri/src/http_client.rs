@@ -639,7 +639,7 @@ mod tests {
     /// + hyper 补的 Host / Content-Length + 空行；用户自带的头不重复计
     #[test]
     fn 请求体积按报文口径统计_默认头由客户端补齐() {
-        let url = url::Url::parse("http://10.0.0.168:8093/api/qa/ask/stream?q=1").unwrap();
+        let url = url::Url::parse("http://api.example.com:8093/api/qa/ask/stream?q=1").unwrap();
         let mut req = reqwest::Request::new(reqwest::Method::POST, url);
         req.headers_mut()
             .insert("Content-Type", "application/json".parse().unwrap());
@@ -650,7 +650,7 @@ mod tests {
             Content-Type: application/json\r\n\
             Accept: */*\r\n\
             User-Agent: LiteInvoke/0.3.0\r\n\
-            Host: 10.0.0.168:8093\r\n\
+            Host: api.example.com:8093\r\n\
             Content-Length: 7\r\n\
             \r\n";
         assert_eq!(headers, expected.len() as u64);

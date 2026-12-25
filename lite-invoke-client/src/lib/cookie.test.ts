@@ -48,10 +48,10 @@ describe('responseCookies', () => {
   ]
 
   it('按响应头顺序逐条收集（头名大小写不敏感），host-only 取请求主机（去端口）', () => {
-    const list = responseCookies(headers, 'http://10.0.0.168:8093/api/qa/ask/stream?q=1')
+    const list = responseCookies(headers, 'http://shop.example.com:8093/api/qa/ask/stream?q=1')
     expect(list.map(c => [c.name, c.domain, c.path])).toEqual([
-      ['JSESSIONID', '10.0.0.168', '/'],
-      ['kv', '10.0.0.168', '/api'],
+      ['JSESSIONID', 'shop.example.com', '/'],
+      ['kv', 'shop.example.com', '/api'],
     ])
   })
 
