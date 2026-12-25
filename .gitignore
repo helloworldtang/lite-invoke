@@ -30,3 +30,4 @@ lite-invoke-server/target/
 # 本地工具产物
 .playwright-mcp/
 .vite/
+__pycache__/
