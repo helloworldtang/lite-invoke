@@ -829,6 +829,14 @@ body {
   margin-top: 14px;
 }
 
+/* 响应侧面板：n-split-pane-2 默认是 overflow:hidden 的块容器，.resp-panel 的 flex:1 落空 →
+   高度随内容撑开，事件列表 / 响应体不内滚，底部内容（展开详情等）被裁掉看不见。
+   改成列向 flex 让高度链闭合，.resp-panel 及其内部滚动容器才有确定高度 */
+.editor-split > .n-split-pane-2 {
+  display: flex;
+  flex-direction: column;
+}
+
 .req-pane {
   height: 100%;
   overflow: auto;
@@ -1138,85 +1146,19 @@ body {
   background-clip: padding-box;
 }
 
-/* ---------- Response Time 分解面板 ---------- */
+/* ---------- 响应 meta 条可点项（耗时 / 大小：悬停即出弹层，点击钉住） ---------- */
 .resp-meta-item.clickable {
   cursor: pointer;
   border-radius: 4px;
   padding: 1px 6px;
+  border: none;
+  background: transparent;
+  font-size: 12px;
+  font-family: inherit;
 }
 
 .resp-meta-item.clickable:hover,
 .resp-meta-item.clickable.on {
   background: #f2f2f2;
   color: #303030;
-}
-
-.timing-panel {
-  border: 0.5px solid #f2f2f2;
-  border-radius: 6px;
-  padding: 10px 14px;
-  margin-top: 8px;
-  background: #ffffff;
-  box-shadow: var(--pm-shadow-soft);
-}
-
-.timing-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: var(--pm-text-m);
-  font-weight: 600;
-  margin-bottom: 8px;
-}
-
-.timing-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.timing-row {
-  display: grid;
-  grid-template-columns: 170px 1fr 80px;
-  gap: 10px;
-  align-items: center;
-  padding: 2px 0;
-  font-size: 12px;
-}
-
-.timing-row.none {
-  color: #c0c0c0;
-}
-
-.timing-label {
-  color: #6b7280;
-}
-
-.timing-row.none .timing-label {
-  color: #c0c0c0;
-}
-
-.timing-track {
-  background: #fafafa;
-  height: 12px;
-  border-radius: 3px;
-  overflow: hidden;
-}
-
-.timing-bar {
-  height: 100%;
-  background: #9fc0fa;
-  border-radius: 2px;
-}
-
-.timing-bar.waiting {
-  background: #ffd6d6;
-  border: 1px dashed #e14c3b;
-}
-
-.timing-ms {
-  text-align: right;
-  color: #6b7280;
-  font-family: var(--pm-font-code);
-  font-size: 11px;
 }

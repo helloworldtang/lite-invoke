@@ -1,18 +1,14 @@
 <script setup lang="ts">
 import { ArrowDown, ChevronDown, InformationCircle, SearchOutline } from '@vicons/ionicons5'
-import { json } from '@codemirror/lang-json'
-import { basicSetup, EditorView } from 'codemirror'
-import { openSearchPanel } from '@codemirror/search'
-import { syntaxHighlighting } from '@codemirror/language'
-import { NDropdown, NIcon } from 'naive-ui'
-import { computed, ref } from 'vue'
-import { Codemirror } from 'vue-codemirror'
-import { pmHighlight } from '../lib/cmTheme'
+import { NIcon } from 'naive-ui'
+import { computed, nextTick, ref } from 'vue'
+import { fmtBytes } from '../lib/format'
 import type { SseEvent } from '../types'
+import SseEventDetail from './SseEventDetail.vue'
 
 /**
  * Postman 式 SSE 事件时间线：内容筛选 + 最新在上的事件行（方向箭头 / 事件名徽标 / 预览 / 时间戳 / 展开）
- * + 点行在下方展开详情查看器（JSON 自动美化）。
+ * + 点行在**该行正下方**展开详情查看器（JSON 自动美化），多行可同时展开。
  * 同时服务两类上游：专用 SSE 请求（事件带 ts，实时追加）与 HTTP 响应里的 event-stream 原文解析结果（无 ts）。
  */
 const props = defineProps<{ events: SseEvent[] }>()
@@ -35,59 +31,28 @@ const rows = computed<number[]>(() => {
   return idxs
 })
 
-/* ---------- 选中行 → 下方详情查看器 ---------- */
-const selected = ref<number | null>(null)
+/* ---------- 展开态（每行独立；open/done 系统行无内容可看，不展开） ---------- */
+const openSet = ref(new Set<number>())
+const listEl = ref<HTMLElement | null>(null)
+
+function expandable(ev: SseEvent): boolean {
+  return ev.type === 'event' || ev.type === 'error'
+}
+
+function isOpen(i: number): boolean {
+  return openSet.value.has(i)
+}
 
 function toggle(i: number) {
-  selected.value = selected.value === i ? null : i
-}
-
-const selectedEv = computed<SseEvent | null>(() =>
-  selected.value == null ? null : (props.events[selected.value] ?? null),
-)
-
-type DetailFormat = 'json' | 'raw'
-const DETAIL_OPTIONS = [
-  { label: 'JSON', key: 'json' },
-  { label: 'Raw', key: 'raw' },
-]
-const detailFormat = ref<DetailFormat>('json')
-
-const detailData = computed(() => selectedEv.value?.data ?? '')
-const detailJson = computed<string | null>(() => {
-  const t = detailData.value.trim()
-  if (!t || t.length > 1_000_000) return null
-  try {
-    return JSON.stringify(JSON.parse(t), null, 2)
-  } catch {
-    return null
-  }
-})
-
-const prettyDetail = computed(() =>
-  detailFormat.value === 'json' && detailJson.value !== null ? detailJson.value : detailData.value,
-)
-
-const detailExts = computed(() => {
-  const exts = [basicSetup, EditorView.lineWrapping, EditorView.editable.of(false), syntaxHighlighting(pmHighlight)]
-  if (detailFormat.value === 'json' && detailJson.value !== null) exts.push(json())
-  return exts
-})
-
-function copyDetail() {
-  void window.navigator.clipboard.writeText(prettyDetail.value)
-}
-
-/* ---------- 详情查看器内查找（Postman：放大镜 / ⌘F） ---------- */
-/* view 存 unknown：vue-codemirror 的 ready payload 是打包的结构化类型，与 @codemirror/search 的类不名义兼容 */
-let detailView: unknown = null
-
-function onDetailReady(payload: { view: unknown }) {
-  detailView = payload.view
-}
-
-function openDetailSearch() {
-  if (detailView) openSearchPanel(detailView as Parameters<typeof openSearchPanel>[0])
+  if (!expandable(props.events[i])) return
+  if (openSet.value.delete(i)) return
+  openSet.value.add(i)
+  // 列表矮时展开的详情会被底边截住：只滚最小距离把详情带进可视区，点了一定看得见
+  void nextTick(() =>
+    listEl.value
+      ?.querySelector(`.sse-ev-detail[data-idx="${i}"]`)
+      ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }),
+  )
 }
 
 /* ---------- 行内展示 ---------- */
@@ -135,12 +100,6 @@ function badgeStyleOf(ev: SseEvent): { color: string; background: string } {
 }
 
 /* ---------- 行 ⓘ 元信息（Postman：带 id 的事件悬停可看详情） ---------- */
-function fmtBytes(n: number): string {
-  if (n < 1024) return `${n} B`
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
-  return `${(n / 1024 / 1024).toFixed(2)} MB`
-}
-
 function metaTitleOf(ev: SseEvent): string {
   const size = new TextEncoder().encode(ev.data ?? '').length
   return [
@@ -163,66 +122,50 @@ function metaTitleOf(ev: SseEvent): string {
       <button v-if="filter" class="sse-tl-clear" title="清空筛选" @click="filter = ''">×</button>
     </div>
 
-    <!-- 事件时间线（最新在上） -->
-    <div class="sse-tl-list">
-      <div
-        v-for="i in rows"
-        :key="i"
-        class="sse-tl-row"
-        :class="[kindClass(props.events[i]), { sel: selected === i }]"
-        @click="toggle(i)"
-      >
-        <n-icon :size="13" class="sse-tl-dir"><ArrowDown /></n-icon>
-        <span
-          v-if="badgeOf(props.events[i])"
-          class="sse-tl-badge"
-          :style="badgeStyleOf(props.events[i])"
+    <!-- 事件时间线（最新在上；展开的详情紧跟在对应行下方，随列表滚动） -->
+    <div ref="listEl" class="sse-tl-list">
+      <template v-for="i in rows" :key="i">
+        <div
+          class="sse-tl-row"
+          :class="[kindClass(props.events[i]), { open: isOpen(i) }]"
+          @click="toggle(i)"
         >
-          {{ badgeOf(props.events[i]) }}
-        </span>
-        <span class="sse-tl-preview">{{ previewOf(props.events[i]) }}</span>
-        <n-icon
-          v-if="props.events[i].id"
-          class="sse-tl-info"
-          :size="12"
-          :title="metaTitleOf(props.events[i])"
-        >
-          <InformationCircle />
-        </n-icon>
-        <span class="sse-tl-ts">{{ fmtTs(props.events[i].ts) }}</span>
-        <n-icon :size="12" class="sse-tl-chev" :class="{ open: selected === i }"><ChevronDown /></n-icon>
-      </div>
+          <n-icon :size="13" class="sse-tl-dir">
+            <InformationCircle v-if="!expandable(props.events[i])" />
+            <ArrowDown v-else />
+          </n-icon>
+          <span
+            v-if="badgeOf(props.events[i])"
+            class="sse-tl-badge"
+            :style="badgeStyleOf(props.events[i])"
+          >
+            {{ badgeOf(props.events[i]) }}
+          </span>
+          <span class="sse-tl-preview">{{ previewOf(props.events[i]) }}</span>
+          <n-icon
+            v-if="props.events[i].id"
+            class="sse-tl-info"
+            :size="12"
+            :title="metaTitleOf(props.events[i])"
+          >
+            <InformationCircle />
+          </n-icon>
+          <span class="sse-tl-ts">{{ fmtTs(props.events[i].ts) }}</span>
+          <n-icon
+            v-if="expandable(props.events[i])"
+            :size="12"
+            class="sse-tl-chev"
+            :class="{ open: isOpen(i) }"
+          >
+            <ChevronDown />
+          </n-icon>
+        </div>
+        <SseEventDetail v-if="isOpen(i)" :data="props.events[i].data ?? ''" :data-idx="i" />
+      </template>
       <div v-if="rows.length === 0" class="sse-tl-empty">
         {{ props.events.length ? '无匹配事件' : '暂无事件' }}
       </div>
     </div>
-
-    <!-- 详情查看器（点行展开，占下方固定高度） -->
-    <template v-if="selectedEv">
-      <div class="sse-tl-detail-bar">
-        <n-dropdown
-          :options="DETAIL_OPTIONS"
-          size="small"
-          trigger="click"
-          @select="(k: string) => (detailFormat = k as DetailFormat)"
-        >
-          <button class="sse-tl-btn fmt">{{ detailFormat.toUpperCase() }} ▾</button>
-        </n-dropdown>
-        <span class="sse-tl-spacer" />
-        <button class="sse-tl-btn" title="在事件内容里查找（⌘F）" @click="openDetailSearch">
-          <n-icon :size="13"><SearchOutline /></n-icon>
-        </button>
-        <button class="sse-tl-btn" @click="copyDetail">复制</button>
-      </div>
-      <div class="sse-tl-detail">
-        <Codemirror
-          :model-value="prettyDetail"
-          :extensions="detailExts"
-          :style="{ height: '100%' }"
-          @ready="onDetailReady"
-        />
-      </div>
-    </template>
   </div>
 </template>
 
@@ -297,17 +240,18 @@ function metaTitleOf(ev: SseEvent): string {
   user-select: none;
 }
 
-.sse-tl-row:hover {
-  background: #f1f1f2;
-}
-
-.sse-tl-row.sel {
+.sse-tl-row:hover,
+.sse-tl-row.open {
   background: #f1f1f2;
 }
 
 .sse-tl-dir {
   flex: none;
   color: #3a82e6;
+}
+
+.sse-tl-row.is-sys .sse-tl-dir {
+  color: #9ca3af;
 }
 
 .sse-tl-badge {
@@ -377,62 +321,5 @@ function metaTitleOf(ev: SseEvent): string {
   font-size: 12px;
   padding: 20px 0;
   text-align: center;
-}
-
-.sse-tl-detail-bar {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  border-top: 0.5px solid #e5e7eb;
-  margin-top: 6px;
-  padding: 4px 0;
-}
-
-.sse-tl-btn {
-  border: none;
-  background: transparent;
-  font-size: 12px;
-  color: #6b7280;
-  cursor: pointer;
-  padding: 2px 8px;
-  border-radius: 4px;
-}
-
-.sse-tl-btn:hover {
-  background: #f2f2f2;
-}
-
-.sse-tl-btn.fmt {
-  font-weight: 600;
-}
-
-.sse-tl-spacer {
-  flex: 1;
-}
-
-.sse-tl-detail {
-  flex: none;
-  height: 38%;
-  min-height: 140px;
-  overflow: hidden;
-  border: 0.5px solid #f2f2f2;
-  border-radius: 6px;
-}
-
-.sse-tl-detail :deep(.cm-editor) {
-  font-family: var(--pm-font-code);
-  font-size: 11px;
-  background: #ffffff;
-}
-
-.sse-tl-detail :deep(.cm-gutters) {
-  background: #fafafa;
-  border-right: 0.5px solid #f2f2f2;
-}
-
-/* Postman：行号蓝色 */
-.sse-tl-detail :deep(.cm-lineNumbers .cm-gutterElement) {
-  color: #4a90e2;
 }
 </style>

@@ -1,18 +1,22 @@
 <script setup lang="ts">
-import { TimeOutline } from '@vicons/ionicons5'
+import { ArrowDownOutline, ArrowUpOutline, TimeOutline } from '@vicons/ionicons5'
 import { json } from '@codemirror/lang-json'
 import { html } from '@codemirror/lang-html'
 import { xml } from '@codemirror/lang-xml'
 import { yaml } from '@codemirror/lang-yaml'
 import { basicSetup, EditorView } from 'codemirror'
 import { syntaxHighlighting } from '@codemirror/language'
-import { NDropdown, NEmpty, NIcon, NTag } from 'naive-ui'
+import { NDropdown, NEmpty, NIcon, NPopover, NTag } from 'naive-ui'
 import { computed, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { Codemirror } from 'vue-codemirror'
 import SseTimeline from './SseTimeline.vue'
 import { pmHighlight } from '../lib/cmTheme'
+import { fmtCookieExpiry, responseCookies } from '../lib/cookie'
+import { fmtBytes, fmtMs } from '../lib/format'
 import { parseSseText } from '../lib/sse'
+import { buildTimingRows } from '../lib/timing'
+import { useHoverPin } from '../composables/hoverPin'
 import { uiMessage } from '../composables/ui'
 import { useTabsStore } from '../stores/tabs'
 import type { HistoryEntry, RequestType, SseEvent } from '../types'
@@ -38,17 +42,6 @@ function statusBg(status: number | null): string {
   return c + '1a' // 10% 透明底
 }
 
-function fmtSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(2)} KB`
-  return `${(bytes / 1024 / 1024).toFixed(2)} MB`
-}
-
-function fmtTime(ms: number): string {
-  if (ms < 1000) return `${ms} ms`
-  return `${(ms / 1000).toFixed(2)} s`
-}
-
 function fmtTs(ts: number): string {
   return new Date(ts).toLocaleTimeString('zh-CN', { hour12: false })
 }
@@ -57,6 +50,47 @@ const ctShort = computed(() => {
   const ct = resp.value.dto?.contentType ?? ''
   return ct.split(';')[0].trim()
 })
+
+/* ---------- Response Time / Size 弹层（Postman 式：悬停即出，点击钉住，一次只开一个） ---------- */
+
+const timing = computed(() => resp.value.dto?.timing ?? null)
+const timingRows = computed(() => (timing.value ? buildTimingRows(timing.value) : []))
+const timingPin = useHoverPin()
+const sizePin = useHoverPin()
+
+function onTimingEnter() {
+  sizePin.close()
+  timingPin.enter()
+}
+
+function onSizeEnter() {
+  timingPin.close()
+  sizePin.enter()
+}
+
+/** Size 弹层数据齐全（旧版 DTO 无头字节数时退回纯体大小文本） */
+const hasSizeDetail = computed(
+  () =>
+    resp.value.dto?.responseHeadersSize != null &&
+    resp.value.dto?.requestHeadersSize != null &&
+    resp.value.dto?.requestBodySize != null,
+)
+/** 响应总大小 = 响应头 + 体（Postman 口径） */
+const responseSize = computed(() => {
+  const d = resp.value.dto
+  if (!d) return 0
+  return d.bodySize + (hasSizeDetail.value ? (d.responseHeadersSize ?? 0) : 0)
+})
+const requestSize = computed(() => {
+  const d = resp.value.dto
+  return (d?.requestHeadersSize ?? 0) + (d?.requestBodySize ?? 0)
+})
+
+/* ---------- Cookies tab：解析响应 Set-Cookie（Postman 响应区 Cookies） ---------- */
+const requestUrl = computed(() =>
+  String(tabs.tabs.find(x => x.requestId === props.requestId)?.draftConfig.url ?? ''),
+)
+const cookies = computed(() => responseCookies(resp.value.dto?.headers ?? [], requestUrl.value))
 
 /* ---------- SSE 响应体：text/event-stream → 事件时间线（Postman 式） ----------
  * 流式事件优先（后端逐条推送，带时间戳）；无流事件时解析响应原文兜底（历史回看等场景） */
@@ -70,11 +104,13 @@ const httpSseEvents = computed<SseEvent[]>(() => {
 })
 const showSseBody = computed(() => httpSseEvents.value.length > 0 || isSseBody.value)
 
-// 重新发送后回到事件流视图（Raw 只是当次查看偏好）
+// 重新发送后回到事件流视图（Raw 只是当次查看偏好），并收起上一个响应的弹层
 watch(
   () => [props.requestId, resp.value.dto],
   () => {
     sseRawMode.value = false
+    timingPin.close()
+    sizePin.close()
   },
 )
 
@@ -91,32 +127,6 @@ const imageSrc = computed(() => {
 const svgSrc = computed(() => {
   const text = resp.value.dto?.bodyText ?? ''
   return `data:${ctShort.value};base64,${btoa(unescape(encodeURIComponent(text)))}`
-})
-
-/* ---------- Response Time 分解（Postman 式瀑布） ---------- */
-
-const showTiming = ref(false)
-const timing = computed(() => resp.value.dto?.timing ?? null)
-
-const timingRows = computed(() => {
-  const t = timing.value
-  if (!t) return []
-  const raw = [
-    { label: 'Prepare', ms: t.prepareMs as number | null },
-    { label: 'DNS Lookup', ms: t.dnsMs },
-    { label: 'TCP Handshake', ms: t.tcpMs },
-    { label: 'Waiting (TTFB·含TLS)', ms: t.ttfbMs },
-    { label: 'Download', ms: t.downloadMs },
-  ]
-  const total = raw.reduce((acc, r) => acc + (r.ms ?? 0), 0) || 1
-  let cum = 0
-  return raw.map(r => {
-    const ms = r.ms
-    const off = (cum / total) * 100
-    cum += ms ?? 0
-    const w = ((ms ?? 0) / total) * 100
-    return { ...r, none: ms === null, off, w: Math.max(w, 0.8) }
-  })
 })
 
 /* ---------- 响应体：JSON 自动美化 ---------- */
@@ -260,7 +270,7 @@ watch(
           >
             {{ grpc.result.ok ? 'OK' : `${grpc.result.grpcStatusName} (${grpc.result.grpcStatus})` }}
           </span>
-          <span class="resp-meta-item">耗时 {{ fmtTime(grpc.result.timeMs) }}</span>
+          <span class="resp-meta-item">耗时 {{ fmtMs(grpc.result.timeMs) }}</span>
         </div>
         <div v-if="grpc.result.error" class="resp-banner error">{{ grpc.result.error }}</div>
         <div v-if="grpc.result.cancelled" class="resp-banner cancelled">已取消</div>
@@ -329,43 +339,119 @@ watch(
         >
           {{ resp.dto.status }} {{ resp.dto.statusText }}
         </span>
-        <button
-          class="resp-meta-item clickable"
-          :class="{ on: showTiming }"
-          title="查看分阶段耗时"
-          @click="showTiming = !showTiming"
+
+        <!-- 耗时：悬停即出 Response Time 七阶段瀑布，点击钉住（Postman 同款） -->
+        <n-popover
+          v-if="timing"
+          trigger="manual"
+          :show="timingPin.show.value"
+          placement="bottom-start"
+          raw
+          :show-arrow="false"
+          @clickoutside="timingPin.clickoutside"
         >
-          <n-icon :size="12" style="vertical-align: -1px"><TimeOutline /></n-icon>
-          耗时 {{ fmtTime(resp.dto.timeMs) }}
-        </button>
-        <span class="resp-meta-item">大小 {{ fmtSize(resp.dto.bodySize) }}</span>
+          <template #trigger>
+            <button
+              class="resp-meta-item clickable"
+              :class="{ on: timingPin.show.value }"
+              title="Response Time：分阶段耗时"
+              @mouseenter="onTimingEnter"
+              @mouseleave="timingPin.leave"
+              @click="timingPin.click"
+            >
+              <n-icon :size="12" style="vertical-align: -1px"><TimeOutline /></n-icon>
+              耗时 {{ fmtMs(timing.totalMs) }}
+            </button>
+          </template>
+          <div class="pm-pop pm-pop-timing" @mouseenter="timingPin.enter" @mouseleave="timingPin.leave">
+            <div class="pm-pop-head">
+              <span class="pm-pop-title">
+                <n-icon :size="16"><TimeOutline /></n-icon>
+                Response Time
+              </span>
+              <b>{{ fmtMs(timing.totalMs) }}</b>
+            </div>
+            <div
+              v-for="r in timingRows"
+              :key="r.key"
+              class="pm-timing-row"
+              :class="{ none: r.ms == null }"
+            >
+              <span class="pm-timing-label" :title="r.hint">{{ r.label }}</span>
+              <div class="pm-timing-track">
+                <div
+                  v-if="r.ms != null"
+                  class="pm-timing-bar"
+                  :class="r.key"
+                  :style="{ marginLeft: r.off + '%', width: Math.max(r.w, 0.4) + '%' }"
+                />
+              </div>
+              <span class="pm-timing-ms">{{ r.ms == null ? 'Cache' : fmtMs(r.ms) }}</span>
+            </div>
+          </div>
+        </n-popover>
+        <span v-else class="resp-meta-item">耗时 {{ fmtMs(resp.dto.timeMs) }}</span>
+
+        <!-- 大小：悬停即出 Response Size / Request Size 拆分（Postman 同款） -->
+        <n-popover
+          v-if="hasSizeDetail"
+          trigger="manual"
+          :show="sizePin.show.value"
+          placement="bottom-start"
+          raw
+          :show-arrow="false"
+          @clickoutside="sizePin.clickoutside"
+        >
+          <template #trigger>
+            <button
+              class="resp-meta-item clickable"
+              :class="{ on: sizePin.show.value }"
+              title="Response Size / Request Size：头与体分别统计"
+              @mouseenter="onSizeEnter"
+              @mouseleave="sizePin.leave"
+              @click="sizePin.click"
+            >
+              大小 {{ fmtBytes(responseSize) }}
+            </button>
+          </template>
+          <div class="pm-pop pm-pop-size" @mouseenter="sizePin.enter" @mouseleave="sizePin.leave">
+            <div class="pm-pop-head">
+              <span class="pm-pop-title">
+                <n-icon :size="16" color="#3a82e6"><ArrowDownOutline /></n-icon>
+                Response Size
+              </span>
+              <b>{{ fmtBytes(responseSize) }}</b>
+            </div>
+            <div class="pm-size-row">
+              <span class="pm-size-label">Headers</span>
+              <span class="pm-size-val">{{ fmtBytes(resp.dto.responseHeadersSize) }}</span>
+            </div>
+            <div class="pm-size-row">
+              <span class="pm-size-label">Body</span>
+              <span class="pm-size-val">{{ fmtBytes(resp.dto.bodySize) }}</span>
+            </div>
+            <div class="pm-pop-divider" />
+            <div class="pm-pop-head">
+              <span class="pm-pop-title">
+                <n-icon :size="16" color="#ff6c37"><ArrowUpOutline /></n-icon>
+                Request Size
+              </span>
+              <b>{{ fmtBytes(requestSize) }}</b>
+            </div>
+            <div class="pm-size-row">
+              <span class="pm-size-label">Headers</span>
+              <span class="pm-size-val">{{ fmtBytes(resp.dto.requestHeadersSize) }}</span>
+            </div>
+            <div class="pm-size-row">
+              <span class="pm-size-label">Body</span>
+              <span class="pm-size-val">{{ fmtBytes(resp.dto.requestBodySize) }}</span>
+            </div>
+          </div>
+        </n-popover>
+        <span v-else class="resp-meta-item">大小 {{ fmtBytes(resp.dto.bodySize) }}</span>
+
         <span v-if="ctShort" class="resp-meta-item">{{ ctShort }}</span>
         <span v-if="resp.dto.bodyTruncated" class="resp-warn">响应体超过 10MB，已截断展示</span>
-      </div>
-      <div v-if="showTiming && timing" class="timing-panel">
-        <div class="timing-head">
-          <span class="timing-title">
-            <n-icon :size="14"><TimeOutline /></n-icon>
-            Response Time
-          </span>
-          <b>{{ fmtTime(timing.totalMs) }}</b>
-        </div>
-        <div
-          v-for="r in timingRows"
-          :key="r.label"
-          class="timing-row"
-          :class="{ none: r.none }"
-        >
-          <span class="timing-label">{{ r.label }}</span>
-          <div class="timing-track">
-            <div
-              class="timing-bar"
-              :class="r.label.startsWith('Waiting') ? 'waiting' : ''"
-              :style="{ marginLeft: r.off + '%', width: Math.max(r.w, 0.6) + '%' }"
-            />
-          </div>
-          <span class="timing-ms">{{ r.none ? 'Cache' : fmtTime(r.ms ?? 0) }}</span>
-        </div>
       </div>
       <div v-if="resp.dto.injection && resp.dto.injection.kind === 'plan'" class="inj-line ok">
         ✅ 已自动注入凭证：{{ resp.dto.injection.sourceName }}
@@ -398,6 +484,9 @@ watch(
           @click="activePane = 'preview'"
         >
           预览
+        </button>
+        <button class="resp-tab" :class="{ active: activePane === 'cookies' }" @click="activePane = 'cookies'">
+          Cookies{{ cookies.length ? ` (${cookies.length})` : '' }}
         </button>
         <button class="resp-tab" :class="{ active: activePane === 'headers' }" @click="activePane = 'headers'">
           Headers ({{ resp.dto.headers.length }})
@@ -454,6 +543,32 @@ watch(
           />
         </div>
       </div>
+      <!-- Cookies：本次响应 Set-Cookie 解析（Postman 响应区 Cookies tab） -->
+      <div v-else-if="activePane === 'cookies'" class="resp-scroll">
+        <div v-if="cookies.length" class="resp-cookies">
+          <div class="resp-cookie-row resp-cookie-head">
+            <span>名称</span>
+            <span>值</span>
+            <span>域</span>
+            <span>路径</span>
+            <span>过期</span>
+            <span>HttpOnly</span>
+            <span>Secure</span>
+            <span>SameSite</span>
+          </div>
+          <div v-for="(c, i) in cookies" :key="`${c.name}-${i}`" class="resp-cookie-row">
+            <span class="resp-cookie-name">{{ c.name }}</span>
+            <span class="resp-cookie-val">{{ c.value || '（空）' }}</span>
+            <span>{{ c.domain || '—' }}</span>
+            <span>{{ c.path }}</span>
+            <span>{{ fmtCookieExpiry(c) }}</span>
+            <span :class="c.httpOnly ? 'on' : 'off'">{{ c.httpOnly ? '✓' : '—' }}</span>
+            <span :class="c.secure ? 'on' : 'off'">{{ c.secure ? '✓' : '—' }}</span>
+            <span>{{ c.sameSite ?? '—' }}</span>
+          </div>
+        </div>
+        <div v-else class="resp-empty">本次响应没有设置 Cookie（无 Set-Cookie 头）</div>
+      </div>
       <div v-else-if="activePane === 'headers'" class="resp-scroll">
         <div class="resp-headers">
           <div v-for="(h, i) in resp.dto.headers" :key="i" class="resp-header-row">
@@ -475,7 +590,7 @@ watch(
               {{ h.statusCode }}
             </n-tag>
             <span v-else class="resp-history-err">失败</span>
-            <span class="resp-history-ms">{{ fmtTime(h.durationMs) }}</span>
+            <span class="resp-history-ms">{{ fmtMs(h.durationMs) }}</span>
           </div>
         </div>
         <n-empty v-else description="还没有历史记录" size="small" style="margin-top: 32px" />
@@ -771,5 +886,161 @@ watch(
 
 .resp-history-err {
   color: #e14c3b;
+}
+
+/* ---------- Postman 式弹层卡片（Response Time / Size；内容随 NPopover 传送到 body，scope 仍随模板） ---------- */
+.pm-pop {
+  min-width: 400px;
+  padding: 16px 20px;
+  background: #ffffff;
+  border: 0.5px solid #ededed;
+  border-radius: var(--pm-radius-xl);
+  box-shadow: var(--pm-shadow-pop);
+  font-size: 13px;
+  color: var(--pm-content);
+  user-select: text;
+}
+
+.pm-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--pm-text-xl);
+  font-weight: 700;
+  padding: 4px 0 8px;
+}
+
+.pm-pop-head b {
+  font-variant-numeric: tabular-nums;
+}
+
+.pm-pop-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Response Time：七阶段瀑布（标签 | 时间轴 | 耗时），未发生阶段灰显 Cache */
+.pm-timing-row {
+  display: grid;
+  grid-template-columns: 150px 1fr 76px;
+  gap: 10px;
+  align-items: center;
+  height: 28px;
+}
+
+.pm-timing-label {
+  color: var(--pm-content-secondary);
+}
+
+.pm-timing-track {
+  position: relative;
+  height: 16px;
+  border-left: 1px solid var(--pm-grey-30);
+  border-right: 1px solid var(--pm-grey-30);
+}
+
+.pm-timing-bar {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  border-radius: 2px;
+}
+
+.pm-timing-bar.prepare,
+.pm-timing-bar.process {
+  background: var(--pm-blue-30);
+}
+
+.pm-timing-bar.socket {
+  background: var(--pm-yellow-50);
+}
+
+.pm-timing-bar.dns {
+  background: #b39ddb;
+}
+
+.pm-timing-bar.tcp {
+  background: var(--pm-blue-50);
+}
+
+.pm-timing-bar.waiting {
+  background: #ffd6d6;
+  border: 1px dashed var(--pm-red-50);
+}
+
+.pm-timing-bar.download {
+  background: #6db33f;
+}
+
+.pm-timing-ms {
+  text-align: right;
+  color: var(--pm-content-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.pm-timing-row.none .pm-timing-label,
+.pm-timing-row.none .pm-timing-ms {
+  color: #c0c0c0;
+}
+
+/* Response Size / Request Size：总量 + Headers / Body 两行 */
+.pm-size-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  padding: 3px 0 3px 26px;
+  color: var(--pm-content-secondary);
+}
+
+.pm-size-val {
+  font-variant-numeric: tabular-nums;
+}
+
+.pm-pop-divider {
+  height: 1px;
+  background: var(--pm-grey-20);
+  margin: 10px 0 6px;
+}
+
+/* ---------- Cookies 表（Postman 响应区 Cookies tab） ---------- */
+.resp-cookie-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 1.1fr) minmax(160px, 2.2fr) minmax(110px, 1.2fr) 56px minmax(130px, 1.5fr) 60px 50px 64px;
+  gap: 10px;
+  align-items: center;
+  padding: 5px 2px;
+  border-bottom: 0.5px solid #f2f2f2;
+  font-size: 12px;
+  color: var(--pm-content-secondary);
+}
+
+.resp-cookie-head {
+  color: var(--pm-content-tertiary);
+  font-weight: 600;
+  font-size: 11px;
+  letter-spacing: 0.3px;
+}
+
+.resp-cookie-name {
+  font-weight: 600;
+  color: var(--pm-content);
+  word-break: break-all;
+}
+
+.resp-cookie-val {
+  font-family: var(--pm-font-code);
+  font-size: 11px;
+  color: var(--pm-content);
+  word-break: break-all;
+}
+
+.resp-cookie-row .on {
+  color: var(--pm-green-50);
+  font-weight: 700;
+}
+
+.resp-cookie-row .off {
+  color: #c0c0c0;
 }
 </style>

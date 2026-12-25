@@ -60,24 +60,121 @@ pub struct ResponseDto {
     pub body_size: u64,
     pub time_ms: u64,
     pub timing: Option<TimingDto>,
+    /// 请求头 / 请求体在 HTTP/1.1 报文中的字节数（Postman Request Size 面板数据源）
+    pub request_headers_size: u64,
+    pub request_body_size: u64,
+    /// 响应状态行 + 响应头 + 空行的字节数（Postman Response Size → Headers）
+    pub response_headers_size: u64,
     pub injection: Option<crate::credential::InjectionDto>,
     pub credential_notice: Option<String>,
 }
 
 const BODY_CAP: usize = 10 * 1024 * 1024; // PRD：响应体上限 10MB 截断
+const USER_AGENT: &str = concat!("LiteInvoke/", env!("CARGO_PKG_VERSION"));
 
-/// 分阶段计时（Postman Response Time 面板数据源）
+/// 分阶段计时（Postman Response Time 面板数据源；毫秒，保留两位小数）
 /// Option=None 表示该阶段未发生（缓存/IP 直连），前端展示为 Cache
 #[derive(Serialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TimingDto {
-    pub prepare_ms: u64,
-    pub dns_ms: Option<u64>,
-    pub tcp_ms: Option<u64>,
+    /// 组装请求：方法/URL 解析、客户端配置、头与请求体拼装
+    pub prepare_ms: f64,
+    /// 初始化连接器（代理/TLS 配置），对应 Postman 的 Socket Initialization
+    pub socket_ms: Option<f64>,
+    pub dns_ms: Option<f64>,
+    pub tcp_ms: Option<f64>,
     /// 等待响应头到达（含 TLS 握手与服务端处理）
-    pub ttfb_ms: Option<u64>,
-    pub download_ms: Option<u64>,
-    pub total_ms: u64,
+    pub ttfb_ms: Option<f64>,
+    pub download_ms: Option<f64>,
+    /// 读完后处理响应体（解码/base64），对应 Postman 的 Process
+    pub process_ms: Option<f64>,
+    pub total_ms: f64,
+}
+
+/// Duration → 毫秒（两位小数）：亚毫秒阶段（Socket Initialization / Process）不被取整成 0
+fn dur_ms(d: Duration) -> f64 {
+    (d.as_secs_f64() * 100_000.0).round() / 100.0
+}
+
+/// 估算请求在 HTTP/1.1 报文里的头与体字节数（Postman Request Size 口径：请求行 + 头 + 空行）。
+/// 入参取 `build()` 后的请求：请求级头已齐全；客户端默认头（Accept / User-Agent）与
+/// hyper 发送时补的 Host / Content-Length / Transfer-Encoding 按同一规则补算。
+pub(crate) fn request_size(req: &reqwest::Request, user_agent: &str) -> (u64, u64) {
+    let url = req.url();
+    let mut target = url.path().to_string();
+    if let Some(q) = url.query() {
+        target.push('?');
+        target.push_str(q);
+    }
+    let mut n = format!("{} {} HTTP/1.1\r\n", req.method(), target).len();
+    let has = |name: &str| req.headers().contains_key(name);
+    for (k, v) in req.headers() {
+        n += k.as_str().len() + 2 + v.len() + 2; // "Key: Value\r\n"
+    }
+    if !has("accept") {
+        n += "Accept: */*\r\n".len();
+    }
+    if !has("user-agent") {
+        n += "User-Agent: ".len() + user_agent.len() + 2;
+    }
+    if !has("host") {
+        n += "Host: ".len() + host_header_value(url).len() + 2;
+    }
+    // 体长：内存体直接取字节；multipart 流式体以 reqwest 预写的 Content-Length 头为准
+    let body_len = req
+        .body()
+        .and_then(|b| b.as_bytes())
+        .map(|b| b.len() as u64)
+        .or_else(|| {
+            req.headers()
+                .get(reqwest::header::CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.parse::<u64>().ok())
+        });
+    match body_len {
+        Some(len) => {
+            if !has("content-length") {
+                n += format!("Content-Length: {len}\r\n").len();
+            }
+        }
+        None => {
+            // 长度未知的流式体由 hyper 改成分块传输
+            if req.body().is_some() && !has("transfer-encoding") {
+                n += "Transfer-Encoding: chunked\r\n".len();
+            }
+        }
+    }
+    n += 2; // 头与体之间的空行
+    (n as u64, body_len.unwrap_or(0))
+}
+
+/// hyper 写 Host 头的取值：默认端口省略，IPv6 字面量加方括号
+fn host_header_value(url: &url::Url) -> String {
+    let host = url.host_str().unwrap_or("");
+    let host = if host.contains(':') { format!("[{host}]") } else { host.to_string() };
+    match url.port() {
+        Some(p) => format!("{host}:{p}"),
+        None => host,
+    }
+}
+
+/// 响应状态行 + 响应头 + 空行的字节数（Postman Response Size → Headers；HTTP/2 也按报文行格式估）
+pub(crate) fn response_headers_size(
+    version: reqwest::Version,
+    status: u16,
+    reason: &str,
+    headers: &[[String; 2]],
+) -> u64 {
+    let v = match version {
+        reqwest::Version::HTTP_2 => "HTTP/2",
+        reqwest::Version::HTTP_3 => "HTTP/3",
+        _ => "HTTP/1.1",
+    };
+    let mut n = format!("{v} {status} {reason}\r\n").len();
+    for [k, val] in headers {
+        n += k.len() + 2 + val.len() + 2;
+    }
+    (n + 2) as u64
 }
 
 /// 拼接 query 启用行（URL 解析失败时：无 query 行则原样放行，有则报错）
@@ -180,7 +277,7 @@ pub async fn perform(
     let mut builder = reqwest::Client::builder()
         .timeout(Duration::from_millis(if spec.timeout_ms == 0 { 30_000 } else { spec.timeout_ms }))
         .danger_accept_invalid_certs(!spec.verify_tls)
-        .user_agent(concat!("LiteInvoke/", env!("CARGO_PKG_VERSION")));
+        .user_agent(USER_AGENT);
     builder = if spec.follow_redirects {
         builder.redirect(reqwest::redirect::Policy::limited(10))
     } else {
@@ -198,9 +295,15 @@ pub async fn perform(
         }
         _ => {} // system：reqwest 默认读取环境变量与系统代理
     }
+    // 分阶段计时（Postman 七阶段）：Prepare = 组装请求，Socket Initialization = 初始化连接器，
+    // DNS/TCP 先独立探测（近似首连），发送耗时扣除后即为 Waiting(TTFB 含 TLS)，最后 Process = 处理响应体
+    let prepare_cfg = t_prepare.elapsed();
+    let t_socket = std::time::Instant::now();
     let client = builder
         .build()
         .map_err(|e| AppError::Other(format!("客户端构建失败：{e}")))?;
+    timing.socket_ms = Some(dur_ms(t_socket.elapsed()));
+    let t_prepare2 = std::time::Instant::now();
 
     let mut rb = client.request(method, &url);
     for kv in spec.headers.iter().filter(|h| h.enabled && !h.key.is_empty()) {
@@ -259,8 +362,8 @@ pub async fn perform(
         _ => {}
     }
 
-    // 分阶段计时：先探测 DNS/TCP（独立连接近似首连），发送耗时扣除后即为 Waiting(TTFB 含 TLS)
-    timing.prepare_ms = t_prepare.elapsed().as_millis() as u64;
+    timing.prepare_ms = dur_ms(prepare_cfg + t_prepare2.elapsed());
+
     let probe = if spec.proxy_mode.as_deref() == Some("custom")
         || std::env::var("HTTP_PROXY").is_ok()
         || std::env::var("HTTPS_PROXY").is_ok()
@@ -272,17 +375,21 @@ pub async fn perform(
     } else {
         probe_connect(&url).await
     };
-    timing.dns_ms = probe.0;
-    timing.tcp_ms = probe.1;
+    timing.dns_ms = probe.0.map(dur_ms);
+    timing.tcp_ms = probe.1.map(dur_ms);
+
+    // 先 build 再 execute（与 send 等价）：拿到最终请求报文估算请求体积
+    let built = rb.build().map_err(map_send_err)?;
+    let (request_headers_size, request_body_size) = request_size(&built, USER_AGENT);
     let t_send = std::time::Instant::now();
-    let resp = rb.send().await.map_err(map_send_err)?;
-    let wait_total = t_send.elapsed().as_millis() as u64;
-    let waiting = wait_total
-        .saturating_sub(timing.dns_ms.unwrap_or(0))
-        .saturating_sub(timing.tcp_ms.unwrap_or(0));
-    timing.ttfb_ms = Some(waiting);
+    let resp = client.execute(built).await.map_err(map_send_err)?;
+    let waiting = dur_ms(t_send.elapsed())
+        - timing.dns_ms.unwrap_or(0.0)
+        - timing.tcp_ms.unwrap_or(0.0);
+    timing.ttfb_ms = Some(waiting.max(0.0));
 
     let status = resp.status();
+    let version = resp.version();
     let headers: Vec<[String; 2]> = resp
         .headers()
         .iter()
@@ -294,6 +401,8 @@ pub async fn perform(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_string();
+    let reason = status.canonical_reason().unwrap_or("");
+    let response_headers_size = response_headers_size(version, status.as_u16(), reason, &headers);
 
     let dl_start = std::time::Instant::now();
     let mut buf: Vec<u8> = Vec::new();
@@ -362,41 +471,38 @@ pub async fn perform(
         }));
     }
 
+    timing.download_ms = Some(dur_ms(dl_start.elapsed()));
+
+    let t_process = std::time::Instant::now();
     let body_base64 = if content_type.starts_with("image/") && !buf.is_empty() {
         Some(STANDARD.encode(&buf))
     } else {
         None
     };
+    let body_text = String::from_utf8_lossy(&buf).into_owned();
+    timing.process_ms = Some(dur_ms(t_process.elapsed()));
+    timing.total_ms = dur_ms(t_prepare.elapsed());
 
     Ok(ResponseDto {
         ok: true,
         status: Some(status.as_u16()),
-        status_text: Some(
-            status
-                .canonical_reason()
-                .unwrap_or("")
-                .to_string(),
-        ),
+        status_text: Some(reason.to_string()),
         headers,
         content_type,
-        body_text: String::from_utf8_lossy(&buf).into_owned(),
+        body_text,
         body_base64,
         body_truncated: truncated,
         body_size: buf.len() as u64,
-        timing: Some(TimingDto {
-            prepare_ms: timing.prepare_ms,
-            dns_ms: timing.dns_ms,
-            tcp_ms: timing.tcp_ms,
-            ttfb_ms: timing.ttfb_ms,
-            download_ms: Some(dl_start.elapsed().as_millis() as u64),
-            total_ms: t_prepare.elapsed().as_millis() as u64,
-        }),
+        timing: Some(timing.clone()),
+        request_headers_size,
+        request_body_size,
+        response_headers_size,
         ..Default::default()
     })
 }
 
 /// 独立探测 DNS 解析与 TCP 连接耗时（近似首次连接；失败返回 None=Cache）
-async fn probe_connect(url: &str) -> (Option<u64>, Option<u64>) {
+async fn probe_connect(url: &str) -> (Option<Duration>, Option<Duration>) {
     let Ok(u) = url::Url::parse(url) else { return (None, None) };
     let host = u.host_str().unwrap_or("").to_string();
     if host.is_empty() || host.parse::<std::net::IpAddr>().is_ok() {
@@ -408,13 +514,13 @@ async fn probe_connect(url: &str) -> (Option<u64>, Option<u64>) {
         Ok(a) => a.collect::<Vec<_>>(),
         Err(_) => return (None, None),
     };
-    let dns = dns0.elapsed().as_millis() as u64;
+    let dns = dns0.elapsed();
     let Some(addr) = addrs.first() else {
         return (Some(dns), None);
     };
     let tcp0 = std::time::Instant::now();
     match tokio::net::TcpStream::connect(addr).await {
-        Ok(_) => (Some(dns), Some(tcp0.elapsed().as_millis() as u64)),
+        Ok(_) => (Some(dns), Some(tcp0.elapsed())),
         Err(_) => (Some(dns), None),
     }
 }
@@ -518,5 +624,57 @@ mod tests {
                 assert!(v.get("ts").and_then(|t| t.as_u64()).unwrap_or(0) > 0);
             }
         }
+
+        // Postman 面板数据源：请求/响应体积与七阶段计时齐全（GET 无体 → 请求体 0）
+        assert!(dto.request_headers_size > 0);
+        assert_eq!(dto.request_body_size, 0);
+        assert!(dto.response_headers_size > 0);
+        let t = dto.timing.expect("计时应齐全");
+        assert!(t.socket_ms.is_some() && t.process_ms.is_some());
+        assert!(t.ttfb_ms.unwrap() >= 0.0);
+        assert!(t.total_ms >= 0.0);
+    }
+
+    /// 请求体积按 HTTP/1.1 报文口径统计：请求行 + 请求级头 + 客户端默认头（Accept / User-Agent）
+    /// + hyper 补的 Host / Content-Length + 空行；用户自带的头不重复计
+    #[test]
+    fn 请求体积按报文口径统计_默认头由客户端补齐() {
+        let url = url::Url::parse("http://10.0.0.168:8093/api/qa/ask/stream?q=1").unwrap();
+        let mut req = reqwest::Request::new(reqwest::Method::POST, url);
+        req.headers_mut()
+            .insert("Content-Type", "application/json".parse().unwrap());
+        *req.body_mut() = Some(reqwest::Body::from(String::from("{\"q\":1}")));
+        let (headers, body) = request_size(&req, "LiteInvoke/0.3.0");
+        assert_eq!(body, 7);
+        let expected = "POST /api/qa/ask/stream?q=1 HTTP/1.1\r\n\
+            Content-Type: application/json\r\n\
+            Accept: */*\r\n\
+            User-Agent: LiteInvoke/0.3.0\r\n\
+            Host: 10.0.0.168:8093\r\n\
+            Content-Length: 7\r\n\
+            \r\n";
+        assert_eq!(headers, expected.len() as u64);
+
+        // 自带 User-Agent：不再补默认值
+        req.headers_mut().insert("User-Agent", "x".parse().unwrap());
+        let (h2, _) = request_size(&req, "LiteInvoke/0.3.0");
+        assert_eq!(h2, headers - "User-Agent: LiteInvoke/0.3.0".len() as u64 + "User-Agent: x".len() as u64);
+
+        // 默认端口不写进 Host；GET 无体不出 Content-Length
+        let get = reqwest::Request::new(reqwest::Method::GET, url::Url::parse("http://example.com/").unwrap());
+        let (h3, b3) = request_size(&get, "LiteInvoke/0.3.0");
+        assert_eq!(b3, 0);
+        assert_eq!(h3, "GET / HTTP/1.1\r\nAccept: */*\r\nUser-Agent: LiteInvoke/0.3.0\r\nHost: example.com\r\n\r\n".len() as u64);
+        assert_eq!(host_header_value(get.url()), "example.com");
+    }
+
+    /// 响应头体积 = 状态行 + 头 + 空行（HTTP/2 按版本串）
+    #[test]
+    fn 响应头体积_状态行加头加空行() {
+        let headers = [["content-type".to_string(), "text/event-stream".to_string()]];
+        let n = response_headers_size(reqwest::Version::HTTP_11, 200, "OK", &headers);
+        assert_eq!(n, "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n".len() as u64);
+        let n2 = response_headers_size(reqwest::Version::HTTP_2, 200, "OK", &headers);
+        assert_eq!(n2, "HTTP/2 200 OK\r\ncontent-type: text/event-stream\r\n\r\n".len() as u64);
     }
 }

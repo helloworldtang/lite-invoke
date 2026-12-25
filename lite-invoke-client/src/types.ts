@@ -156,17 +156,27 @@ export interface ResponseDto {
   bodyTruncated: boolean
   bodySize: number
   timeMs: number
+  /** 请求头 / 请求体 / 响应头在 HTTP/1.1 报文里的字节数（Postman Size 面板；旧版 DTO 可能缺省） */
+  requestHeadersSize?: number
+  requestBodySize?: number
+  responseHeadersSize?: number
   timing?: TimingDto | null
   injection?: InjectionDto | null
   credentialNotice?: string | null
 }
 
+/** Postman Response Time 七阶段（毫秒）；null = 该阶段未发生（缓存/IP 直连），展示为 Cache */
 export interface TimingDto {
   prepareMs: number
+  /** 初始化连接器（对应 Postman Socket Initialization） */
+  socketMs?: number | null
   dnsMs: number | null
   tcpMs: number | null
+  /** 等待响应头（含 TLS 握手与服务端处理） */
   ttfbMs: number | null
   downloadMs: number | null
+  /** 处理响应体（对应 Postman Process） */
+  processMs?: number | null
   totalMs: number
 }
 
