@@ -5,14 +5,15 @@ import { closeConfirmNear, confirmNearState } from '../composables/confirmNear'
 
 const state = confirmNearState()
 
-/* 卡片锚在触发点右下，越界翻转/收拢 */
+/* 卡片锚在触发点右下，越界翻转/收拢。
+   坐标取整到设备像素：触控板的 clientX/Y 带小数，合成层落在半像素上会让 WebKit 重采样整层 → 文字发糊 */
 const CARD_W = 240
 const CARD_H = 132
 const pos = computed(() => {
   if (!state.value) return { left: '0px', top: '0px' }
   const left = state.value.x + 12 + CARD_W > window.innerWidth ? Math.max(8, state.value.x - CARD_W - 12) : state.value.x + 12
   const top = state.value.y + 12 + CARD_H > window.innerHeight ? Math.max(8, state.value.y - CARD_H - 12) : state.value.y + 12
-  return { left: `${left}px`, top: `${top}px` }
+  return { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` }
 })
 
 function onKey(e: KeyboardEvent) {
@@ -51,8 +52,10 @@ async function onConfirm() {
   z-index: 3000;
 }
 
+/* 遮罩内绝对定位（不单独 position:fixed）：fixed 元素在 WKWebView 里自成一个合成层、不参与像素对齐，
+   坐标稍带小数整层文字都会被重采样发糊 */
 .confirm-near-card {
-  position: fixed;
+  position: absolute;
   width: 240px;
   background: #fff;
   border: 0.5px solid #e5e7eb;

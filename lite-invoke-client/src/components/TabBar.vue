@@ -2,13 +2,16 @@
 import { Add, SettingsOutline } from '@vicons/ionicons5'
 import { NButton, NIcon, NTab, NTabs } from 'naive-ui'
 import { ref } from 'vue'
-import { confirmDanger, uiMessage } from '../composables/ui'
+import { confirmModal } from '../composables/confirmModal'
+import { uiMessage } from '../composables/ui'
+import { usePrefsStore } from '../stores/prefs'
 import { useTabsStore } from '../stores/tabs'
 import { useTreeStore } from '../stores/tree'
 import SettingsModal from './SettingsModal.vue'
 
 const tabs = useTabsStore()
 const tree = useTreeStore()
+const prefs = usePrefsStore()
 const showSettings = ref(false)
 
 /** tab 栏「＋」/双击空白：新建请求。smart = 选中集合优先；default = 固定落默认集合（双击走这个） */
@@ -28,20 +31,44 @@ function onStripDblclick(e: MouseEvent) {
   void quickNew('default')
 }
 
+/** 关标签页：无改动直接关；有未保存改动走 Postman 式「保存更改？」（不保存 / 取消 / 保存更改） */
 function onClose(id: string | number) {
   const requestId = String(id)
   const t = tabs.tabs.find(x => x.requestId === requestId)
   if (!t) return
-  if (tabs.isDirty(t)) {
-    confirmDanger({
-      title: '未保存的修改',
-      content: `「${t.draftName}」有未保存的修改，关闭后将丢失。`,
-      positiveText: '关闭',
-      onPositiveClick: () => tabs.close(requestId),
-    })
-  } else {
+  if (!tabs.isDirty(t) || prefs.skipDiscardConfirm) {
     tabs.close(requestId)
+    return
   }
+  confirmModal({
+    title: '保存更改？',
+    name: t.draftName,
+    message: '有未保存的更改。保存这些更改，以免丢失你的工作。',
+    dontAskLabel: '关闭标签页时总是放弃未保存的更改',
+    dontAskHint: '勾选后关闭有未保存更改的标签页不再询问；可在设置 → 通用里恢复',
+    actions: [
+      { key: 'discard', label: '不保存', side: 'left' },
+      { key: 'cancel', label: '取消', cancel: true },
+      { key: 'save', label: '保存更改', kind: 'primary' },
+    ],
+    onSelect: async (key, dontAsk) => {
+      try {
+        if (dontAsk) await prefs.setSkipDiscardConfirm(true)
+      } catch (e) {
+        uiMessage().error(String(e))
+      }
+      if (key === 'discard') {
+        tabs.close(requestId)
+      } else if (key === 'save') {
+        try {
+          await tabs.saveTab(t)
+          tabs.close(requestId)
+        } catch (e) {
+          uiMessage().error(String(e))
+        }
+      }
+    },
+  })
 }
 </script>
 

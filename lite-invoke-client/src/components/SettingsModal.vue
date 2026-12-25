@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { NButton, NInput, NModal, NSelect, NTag } from 'naive-ui'
+import { NButton, NInput, NModal, NSelect, NSwitch, NTag } from 'naive-ui'
 import { computed, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { getVersion } from '@tauri-apps/api/app'
@@ -7,7 +7,9 @@ import { check, type Update } from '@tauri-apps/plugin-updater'
 import { describeUpdaterError } from '../lib/updaterError'
 import { relaunch } from '@tauri-apps/plugin-process'
 import { openUrl } from '@tauri-apps/plugin-opener'
-import { uiDialog, uiMessage } from '../composables/ui'
+import { confirmModal } from '../composables/confirmModal'
+import { uiMessage } from '../composables/ui'
+import { usePrefsStore } from '../stores/prefs'
 import { useTreeStore } from '../stores/tree'
 import { DEFAULT_AUTH_BASE, DEFAULT_CLIENT_ID, DEFAULT_SYNC_BASE, useCloudStore } from '../stores/cloud'
 
@@ -16,8 +18,16 @@ const emit = defineEmits<{ (e: 'update:show', v: boolean): void }>()
 
 const cloud = useCloudStore()
 const tree = useTreeStore()
+const prefs = usePrefsStore()
 const message = uiMessage()
-const dialog = uiDialog()
+
+async function setSkipDiscardConfirm(v: boolean) {
+  try {
+    await prefs.setSkipDiscardConfirm(v)
+  } catch (e) {
+    message.error(String(e))
+  }
+}
 
 const authBase = ref(DEFAULT_AUTH_BASE)
 const clientId = ref(DEFAULT_CLIENT_ID)
@@ -298,12 +308,17 @@ async function doPull(id: string, name: string) {
   try {
     const r = await cloud.pullCollection(id)
     if (r.conflict) {
-      dialog.warning({
+      confirmModal({
         title: '集合已存在',
-        content: `本地已有「${name}」，用云端覆盖本地？此操作不可撤销。`,
-        positiveText: '用云端覆盖',
-        negativeText: '取消',
-        onPositiveClick: async () => {
+        lead: '本地已有集合 ',
+        name,
+        message: '，用云端覆盖本地？此操作不可撤销。',
+        actions: [
+          { key: 'cancel', label: '取消', cancel: true },
+          { key: 'overwrite', label: '用云端覆盖', kind: 'primary' },
+        ],
+        onSelect: async key => {
+          if (key !== 'overwrite') return
           try {
             await cloud.pullCollection(id, true)
             await tree.load()
@@ -343,6 +358,21 @@ async function refreshCloudList() {
       }
     "
   >
+    <div class="set-section">
+      <div class="set-section-title">通用</div>
+
+      <div class="set-field">
+        <label>关闭标签页</label>
+        <div class="set-sync">
+          <n-switch
+            :value="prefs.skipDiscardConfirm"
+            size="small"
+            @update:value="(v: boolean) => setSkipDiscardConfirm(v)"
+          />
+          <span class="set-muted">有未保存更改时不再询问，直接放弃</span>
+        </div>
+      </div>
+    </div>
     <div class="set-section">
       <div class="set-section-title">云端</div>
 

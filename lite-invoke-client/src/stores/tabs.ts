@@ -124,10 +124,8 @@ export const useTabsStore = defineStore('tabs', () => {
     persist()
   }
 
-  /** 「保存」= 更新已有请求（含类型切换与凭证配置） */
-  async function saveActive(): Promise<void> {
-    const t = active.value
-    if (!t) return
+  /** 「保存」= 更新已有请求（含类型切换与凭证配置）；对指定 tab 保存（关标签页「保存更改」/ 退出前保存全部都走这里） */
+  async function saveTab(t: Tab): Promise<void> {
     const rec = await invoke<RequestRecord>('save_request', {
       id: t.requestId,
       name: t.draftName,
@@ -141,8 +139,21 @@ export const useTabsStore = defineStore('tabs', () => {
     t.draftConfig = structuredClone(rec.configJson)
     t.draftType = rec.type
     t.draftCred = (rec.credentialJson as CredentialConfig | null) ?? null
-    await useTreeStore().load()
     persist()
+  }
+
+  async function saveActive(): Promise<void> {
+    const t = active.value
+    if (!t) return
+    await saveTab(t)
+    await useTreeStore().load()
+  }
+
+  /** 退出前「保存更改」：逐个保存脏 tab（任一失败即抛出，调用方据此中止退出） */
+  async function saveAllDirty(): Promise<void> {
+    const dirty = tabs.value.filter(isDirty)
+    for (const t of dirty) await saveTab(t)
+    if (dirty.length) await useTreeStore().load()
   }
 
   /** 「另存为」= 以当前草稿创建新请求并打开 */
@@ -422,6 +433,8 @@ export const useTabsStore = defineStore('tabs', () => {
     activate,
     close,
     saveActive,
+    saveTab,
+    saveAllDirty,
     saveAsActive,
     switchType,
     syncExternalRename,

@@ -1,5 +1,6 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { configFromCurl, parseCurl } from '../lib/curl'
 import { defaultConfig, type RequestRecord } from '../types'
 import { useTabsStore, type Tab } from './tabs'
 
@@ -61,6 +62,22 @@ describe('tabs.isDirty', () => {
     const t = mkTab('r-1', saved)
     t.saved = { ...saved, configJson: proxied }
     expect(() => store.isDirty(t)).not.toThrow()
+    expect(store.isDirty(t)).toBe(false)
+  })
+
+  it('URL 栏粘贴 curl 自动填充后即脏：关闭要弹未保存确认', () => {
+    const store = useTabsStore()
+    const t = mkTab('r-1', mkSaved('r-1'))
+    // RequestEditor.onUrlPaste 的实际写法：Object.assign(draftConfig, configFromCurl(...))
+    Object.assign(t.draftConfig, configFromCurl(parseCurl('curl -X POST https://a.b/x -H "K: V" -d \'{"a":1}\'')))
+    expect(store.isDirty(t)).toBe(true)
+  })
+
+  it('「导入 curl」创建的请求落库即保存态：不脏，关闭不弹', () => {
+    const store = useTabsStore()
+    const saved = mkSaved('r-1')
+    saved.configJson = { ...defaultConfig('http'), ...configFromCurl(parseCurl('curl -X POST https://a.b/x -d \'{}\'')) }
+    const t = mkTab('r-1', saved)
     expect(store.isDirty(t)).toBe(false)
   })
 })

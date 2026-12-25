@@ -2,7 +2,6 @@
 import {
   dateZhCN,
   NConfigProvider,
-  NDialogProvider,
   NLayout,
   NLayoutContent,
   NLayoutSider,
@@ -13,6 +12,7 @@ import {
 import { onBeforeUnmount, onMounted } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import ConfirmModalHost from './components/ConfirmModalHost.vue'
 import MovePrompt from './components/MovePrompt.vue'
 import ConfirmNearHost from './components/ConfirmNearHost.vue'
 import NamePrompt from './components/NamePrompt.vue'
@@ -21,12 +21,15 @@ import SetupHolders from './components/SetupHolders.vue'
 import Sidebar from './components/Sidebar.vue'
 import StatusBar from './components/StatusBar.vue'
 import TabBar from './components/TabBar.vue'
-import { uiDialog, uiMessage } from './composables/ui'
+import { confirmModal } from './composables/confirmModal'
+import { uiMessage } from './composables/ui'
+import { usePrefsStore } from './stores/prefs'
 import { useTabsStore } from './stores/tabs'
 import { useTreeStore } from './stores/tree'
 
 const tree = useTreeStore()
 const tabs = useTabsStore()
+const prefs = usePrefsStore()
 
 /** Postman token 应用：橙 = 品牌/主 CTA；蓝 = 交互态（焦点环/checkbox），见 docs/postman-design-tokens.md */
 const themeOverrides: GlobalThemeOverrides = {
@@ -92,24 +95,35 @@ onMounted(async () => {
 
   const win = getCurrentWindow()
   unlistenClose = await win.onCloseRequested(async event => {
-    if (tabs.dirtyCount > 0) {
-      event.preventDefault()
-      uiDialog().warning({
-        title: '有未保存的修改',
-        content: `${tabs.dirtyCount} 个标签页有未保存的修改，退出后将丢失。`,
-        positiveText: '放弃修改并退出',
-        negativeText: '取消',
-        onPositiveClick: () => {
-          void invoke('quit_app')
-        },
-      })
-    } else {
-      event.preventDefault()
+    // 一律先拦下：无脏 tab 直接落盘退出；有脏 tab 走 Postman 式「保存更改？」
+    event.preventDefault()
+    if (tabs.dirtyCount === 0) {
       await tabs.flushPersist()
       void invoke('quit_app')
+      return
     }
+    confirmModal({
+      title: '保存更改？',
+      message: `${tabs.dirtyCount} 个标签页有未保存的更改。保存这些更改，以免丢失你的工作。`,
+      actions: [
+        { key: 'discard', label: '不保存', side: 'left' },
+        { key: 'cancel', label: '取消', cancel: true },
+        { key: 'save', label: '保存更改', kind: 'primary' },
+      ],
+      onSelect: async key => {
+        if (key === 'cancel') return
+        try {
+          if (key === 'save') await tabs.saveAllDirty()
+          await tabs.flushPersist()
+          void invoke('quit_app')
+        } catch (e) {
+          uiMessage().error(String(e))
+        }
+      },
+    })
   })
 
+  await prefs.load()
   await tree.loadDefaultCollectionId()
   await tree.load()
   await tabs.restore()
@@ -124,35 +138,35 @@ onBeforeUnmount(() => {
 <template>
   <n-config-provider :theme-overrides="themeOverrides" :locale="zhCN" :date-locale="dateZhCN" style="height: 100%">
     <n-message-provider>
-      <n-dialog-provider>
-        <SetupHolders />
-        <div class="app-column">
-          <n-layout has-sider class="app-shell">
-            <n-layout-sider
-              bordered
-              :width="280"
-              :min-width="220"
-              :max-width="360"
-              :native-scrollbar="false"
-            >
-              <Sidebar />
-            </n-layout-sider>
-            <n-layout-content
-              :native-scrollbar="false"
-              :content-style="{ display: 'flex', flexDirection: 'column', height: '100%' }"
-            >
-              <TabBar />
-              <div class="editor-pane">
-                <RequestEditor />
-              </div>
-            </n-layout-content>
-          </n-layout>
-          <StatusBar />
-        </div>
-        <NamePrompt />
-        <MovePrompt />
-        <ConfirmNearHost />
-      </n-dialog-provider>
+      <!-- SetupHolders 必须先于用 uiMessage 的组件挂载（bindUiApis 桥） -->
+      <SetupHolders />
+      <div class="app-column">
+        <n-layout has-sider class="app-shell">
+          <n-layout-sider
+            bordered
+            :width="280"
+            :min-width="220"
+            :max-width="360"
+            :native-scrollbar="false"
+          >
+            <Sidebar />
+          </n-layout-sider>
+          <n-layout-content
+            :native-scrollbar="false"
+            :content-style="{ display: 'flex', flexDirection: 'column', height: '100%' }"
+          >
+            <TabBar />
+            <div class="editor-pane">
+              <RequestEditor />
+            </div>
+          </n-layout-content>
+        </n-layout>
+        <StatusBar />
+      </div>
+      <NamePrompt />
+      <MovePrompt />
+      <ConfirmNearHost />
+      <ConfirmModalHost />
     </n-message-provider>
   </n-config-provider>
 </template>

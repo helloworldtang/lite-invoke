@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { useDialog, useMessage } from 'naive-ui'
+import { useMessage } from 'naive-ui'
 import { bindUiApis } from '../composables/ui'
 
-bindUiApis(useDialog(), useMessage())
+bindUiApis(useMessage())
 </script>
 
 <template>
